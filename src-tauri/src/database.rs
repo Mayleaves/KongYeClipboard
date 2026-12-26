@@ -148,12 +148,16 @@ pub fn seed_defaults(conn: &Connection) -> Result<()> {
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.show_app_border', 'true')",
         [],
     );
+    conn.execute(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.persistent', 'true')",
+        [],
+    )?;
     let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.persistent', 'false')",
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.capture_files', 'false')",
         [],
     );
     let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.capture_files', 'false')",
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.clean_link_tracking', 'true'), ('app.merge_pdf_lines', 'true')",
         [],
     );
     let _ = conn.execute(
@@ -188,6 +192,10 @@ pub fn seed_defaults(conn: &Connection) -> Result<()> {
     let _ = conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('app.privacy_protection_custom_rules', '')", []);
     let _ = conn.execute(
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.use_win_v_shortcut', 'false')",
+        [],
+    );
+    let _ = conn.execute(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.disable_hotkeys_fullscreen', 'false')",
         [],
     );
     let _ = conn.execute(
@@ -525,7 +533,7 @@ mod tests {
             base64::engine::general_purpose::STANDARD.encode(&png_bytes)
         );
 
-        // Screenshot: base64 image without a local address source → NOT searchable.
+        // A screenshot without an OCR result must never match by base64 payload.
         let screenshot = ClipboardEntry {
             id: 0,
             content_type: "image".to_string(),
@@ -577,12 +585,76 @@ mod tests {
         // (source_file_path ...photo.png) — not through the base64 payload.
         let png = repo.search("png", 20).unwrap();
         assert_eq!(png.len(), 1);
+        assert!(png[0].content.is_empty());
         assert_eq!(png[0].source_file_path.as_deref(), Some("C:\\Users\\me\\xx1\\photo.png"));
 
         // The local address source still participates in search.
         let found = repo.search("xx1", 20).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].source_file_path.as_deref(), Some("C:\\Users\\me\\xx1\\photo.png"));
+    }
+
+    #[test]
+    fn test_ocr_search_literals_type_filter_and_image_payloads() {
+        let conn = setup_test_db();
+        conn.execute_batch("
+            INSERT INTO clipboard_history(id, content_type, content, source_app, timestamp, preview)
+            VALUES (1, 'image', 'data:image/png;base64,picture', 'Capture', 1, 'preview'),
+                   (2, 'text', '图片检索', 'Notes', 2, 'preview'),
+                   (3, 'image', 'data:image/svg+xml;base64,svg', 'Other', 3, 'preview'),
+                   (4, 'image', 'C:\\sample.png', 'Other', 4, 'preview');
+        ").unwrap();
+        let raw = "图 片 检\n索 AbCd";
+        conn.execute(
+            "INSERT INTO image_ocr_fts(rowid, search_text, raw_text, width, height, language)
+             VALUES (1, ?1, ?2, 640, 480, 'zh')",
+            rusqlite::params![crate::services::image_ocr::search_key(raw), raw],
+        ).unwrap();
+        let repo = SqliteClipboardRepository::new(Arc::new(Mutex::new(conn)));
+        assert_eq!(repo.search("图片", 1).unwrap()[0].id, 2);
+        for term in ["图", "图片", "图 片", "图 片检", "图片检索", "检索a", "aBC"] {
+            let rows = repo.search_filtered(term, 1, Some("image"), true).unwrap();
+            assert_eq!(rows.len(), 1, "{term}");
+            assert_eq!(rows[0].id, 1);
+            assert!(rows[0].content.is_empty());
+        }
+        for term in ["%", "_", "picture", "base64"] {
+            assert!(repo.search(term, 20).unwrap().is_empty(), "{term}");
+        }
+        assert!(repo.search_filtered("图片", 20, Some("image"), false).unwrap().is_empty());
+        assert_eq!(repo.search_filtered("图片", 20, Some("text"), true).unwrap()[0].id, 2);
+        assert_eq!(repo.get_entry_content(1).unwrap().as_deref(), Some("data:image/png;base64,picture"));
+        let other = repo.search("other", 20).unwrap();
+        assert_eq!(other[0].content, "C:\\sample.png");
+        assert_eq!(other[1].content, "data:image/svg+xml;base64,svg");
+    }
+
+    #[test]
+    fn test_ocr_cache_invalidation_preserves_bookkeeping_updates() {
+        let conn = setup_test_db();
+        conn.execute_batch("
+            INSERT INTO clipboard_history(id, content_type, content, source_app, timestamp, preview)
+            VALUES (1, 'image', 'data:image/png;base64,old', 'Capture', 1, 'preview');
+            INSERT INTO image_ocr_fts(rowid, search_text) VALUES (1, 'sample');
+            UPDATE clipboard_history SET timestamp = 2, is_pinned = 1, use_count = 4;
+            UPDATE clipboard_history SET content = content, tags = '[\"work\"]';
+        ").unwrap();
+        let count = || conn.query_row("SELECT count(*) FROM image_ocr_fts", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count(), 1);
+        for change in [
+            "UPDATE clipboard_history SET content = 'data:image/png;base64,new'",
+            "INSERT OR REPLACE INTO clipboard_history(id, content_type, content, source_app, timestamp, preview)
+             VALUES (1, 'image', 'data:image/png;base64,other', 'Capture', 3, 'preview')",
+            "INSERT INTO entry_tags(entry_id, tag) VALUES (1, 'SenSitive')",
+            "UPDATE entry_tags SET tag = '密码'",
+            "UPDATE entry_tags SET tag = 'Password'",
+            "UPDATE clipboard_history SET tags = '[\"密码\"]'",
+            "DELETE FROM clipboard_history",
+        ] {
+            conn.execute("INSERT OR REPLACE INTO image_ocr_fts(rowid, search_text) VALUES (1, 'sample')", []).unwrap();
+            conn.execute(change, []).unwrap();
+            assert_eq!(count(), 0, "{change}");
+        }
     }
 
     #[test]
@@ -681,6 +753,67 @@ mod tests {
         drop(read_repo);
         drop(write_repo);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn restart_test_path(name: &str) -> String {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir()
+            .join(format!("winpaste_{name}_{}_{nanos}.db", std::process::id()))
+            .to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn history_is_persistent_by_default_and_manual_clear_survives_restart() {
+        let path = restart_test_path("history");
+        {
+            let conn = init_db(&path).unwrap();
+            assert_eq!(SqliteSettingsRepository::get_raw(&conn, "app.persistent").unwrap().as_deref(), Some("true"));
+            conn.execute(
+                "INSERT INTO clipboard_history (content_type, content, source_app, timestamp, preview)
+                 VALUES ('text', 'restart test', 'TestApp', 1234, 'restart test')",
+                [],
+            ).unwrap();
+        }
+        {
+            let conn = init_db(&path).unwrap();
+            let repo = SqliteClipboardRepository::new(Arc::new(Mutex::new(conn)));
+            let history = repo.get_history(10, 0, None).unwrap();
+            assert_eq!(history.len(), 1);
+            assert_eq!(history[0].content, "restart test");
+            repo.clear(None).unwrap();
+        }
+        let conn = init_db(&path).unwrap();
+        let repo = SqliteClipboardRepository::new(Arc::new(Mutex::new(conn)));
+        assert_eq!(repo.get_count().unwrap(), 0);
+        drop(repo);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn history_upgrade_enables_persistence_once_and_preserves_limits() {
+        let path = restart_test_path("upgrade");
+        {
+            let conn = init_db(&path).unwrap();
+            // Recreate the settings and migration marker of a v13 installation.
+            conn.execute_batch("
+                DELETE FROM schema_migrations WHERE version = 14;
+                UPDATE settings SET value = 'false' WHERE key IN ('app.persistent', 'app.persistent_limit_enabled');
+                UPDATE settings SET value = '780' WHERE key = 'app.persistent_limit';
+            ").unwrap();
+        }
+        {
+            let conn = init_db(&path).unwrap();
+            let settings = SqliteSettingsRepository::new(Arc::new(Mutex::new(conn)));
+            assert_eq!(settings.get("app.persistent").unwrap().as_deref(), Some("true"));
+            assert_eq!(settings.get("app.persistent_limit_enabled").unwrap().as_deref(), Some("false"));
+            assert_eq!(settings.get("app.persistent_limit").unwrap().as_deref(), Some("780"));
+            settings.set("app.persistent", "false").unwrap();
+        }
+        let conn = init_db(&path).unwrap();
+        assert_eq!(SqliteSettingsRepository::get_raw(&conn, "app.persistent").unwrap().as_deref(), Some("false"));
+        drop(conn);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

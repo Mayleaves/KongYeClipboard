@@ -1,14 +1,17 @@
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use windows::Win32::Foundation::CloseHandle;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL,
+};
 use windows::Win32::System::DataExchange::GetClipboardOwner;
 use windows::Win32::System::ProcessStatus::GetModuleFileNameExW;
 use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
-    IsWindow, IsWindowVisible, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT,
+    GetClassNameW, GetClientRect, GetForegroundWindow, GetWindowThreadProcessId,
+    IsIconic, IsWindow, IsWindowVisible, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT,
 };
 use crate::global_state::{
     LAST_ACTIVE_HWND, RECENT_FOREGROUND_RING, RECENT_FOREGROUND_LEN, RECENT_FOREGROUND_HEAD,
@@ -83,6 +86,20 @@ pub fn get_active_app_info() -> ActiveAppInfo {
             return unknown_app_info();
         }
         resolve_app_info_from_hwnd(hwnd).unwrap_or_else(unknown_app_info)
+    }
+}
+
+// Only inspect the title of the current source window. Never attach a PDF
+// title to a clipboard entry, or attribute another app's foreground title to it.
+pub fn source_window_title(source_app: &str) -> Option<String> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        let info = resolve_app_info_from_hwnd(hwnd)?;
+        if !info.app_name.eq_ignore_ascii_case(source_app) { return None; }
+        let mut buffer = [0u16; 1024];
+        let count = windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(hwnd, &mut buffer);
+        if count <= 0 { return None; }
+        Some(String::from_utf16_lossy(&buffer[..count as usize]))
     }
 }
 
@@ -226,16 +243,18 @@ fn is_system_focus_window(hwnd: HWND) -> bool {
         return true;
     }
 
+    is_system_class(&window_class(hwnd))
+}
+
+fn window_class(hwnd: HWND) -> String {
     let mut class_name = [0u16; 256];
     let len = unsafe { GetClassNameW(hwnd, &mut class_name) };
-    let class_str = if len > 0 {
-        String::from_utf16_lossy(&class_name[..len as usize])
-    } else {
-        String::new()
-    };
+    String::from_utf16_lossy(&class_name[..len.max(0) as usize])
+}
 
+fn is_system_class(class: &str) -> bool {
     matches!(
-        class_str.as_str(),
+        class,
         // Taskbar / tray / shell surfaces (these should NOT receive paste)
         "Shell_TrayWnd"
             | "Shell_SecondaryTrayWnd"
@@ -257,6 +276,46 @@ fn is_system_focus_window(hwnd: HWND) -> bool {
     )
 }
 
+fn covers_monitor(client: &RECT, monitor: &RECT) -> bool {
+    client.left <= monitor.left && client.top <= monitor.top
+        && client.right >= monitor.right && client.bottom >= monitor.bottom
+}
+
+/// Compare the client area, not the outer frame: maximized windows may have
+/// invisible resize borders overlapping the taskbar or a neighbouring screen.
+pub fn foreground_is_fullscreen() -> bool {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() || is_own_process_window(hwnd)
+            || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool()
+        {
+            return false;
+        }
+        let class = window_class(hwnd);
+        if matches!(class.as_str(), "Progman" | "WorkerW") || is_system_class(&class) {
+            return false;
+        }
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut client = RECT::default();
+        let mut origin = POINT::default();
+        if monitor.0.is_null() || !GetMonitorInfoW(monitor, &mut info).as_bool()
+            || GetClientRect(hwnd, &mut client).is_err()
+            || !ClientToScreen(hwnd, &mut origin).as_bool()
+        {
+            return false;
+        }
+        client.left = origin.x;
+        client.top = origin.y;
+        client.right += origin.x;
+        client.bottom += origin.y;
+        covers_monitor(&client, &info.rcMonitor)
+    }
+}
+
 unsafe extern "system" fn event_hook_callback(
     _h_win_event_hook: HWINEVENTHOOK,
     event: u32,
@@ -267,6 +326,9 @@ unsafe extern "system" fn event_hook_callback(
     _dwms_event_time: u32,
 ) {
     if event == EVENT_SYSTEM_FOREGROUND && !hwnd.0.is_null() {
+        // Also refresh when switching back to our own window or the desktop.
+        crate::app::commands::hotkey_cmd::sync_fullscreen_hotkeys();
+
         // Skip hidden windows
         if !unsafe { IsWindowVisible(hwnd).as_bool() } {
             return;
@@ -286,5 +348,20 @@ unsafe extern "system" fn event_hook_callback(
         LAST_ACTIVE_HWND.store(hwnd.0 as usize, Ordering::SeqCst);
         push_recent_foreground(hwnd.0 as usize);
         // println!("[DEBUG] Hook captured last focus HWND: {}", hwnd.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fullscreen_uses_the_whole_monitor_in_screen_coordinates() {
+        let screen = RECT { left: -1920, top: -240, right: 0, bottom: 840 };
+        assert!(covers_monitor(&screen, &screen));
+        assert!(covers_monitor(&RECT { left: -1930, right: 40, ..screen }, &screen));
+        assert!(!covers_monitor(&RECT { bottom: 800, ..screen }, &screen));
+        assert!(!covers_monitor(&RECT { top: -210, ..screen }, &screen));
+        assert!(!covers_monitor(&RECT { left: 0, right: 1920, ..screen }, &screen));
     }
 }

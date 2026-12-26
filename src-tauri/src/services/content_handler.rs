@@ -57,7 +57,7 @@ pub async fn open_content(
 
     let app_path = get_app_path_for_content_type(&state, &content_type)?;
     let mut temp_path = std::env::temp_dir();
-    let filename = format!("winpaste_Clip_{}", chrono::Utc::now().format("%Y%m%d-%H%M%S"));
+    let filename = format!("{}_Clip_{}", crate::APP_DISPLAY_NAME, chrono::Utc::now().format("%Y%m%d-%H%M%S"));
     let mut use_direct_path = false;
 
     // Handle links/URLs
@@ -469,6 +469,7 @@ fn update_database_with_changes(
         if let Some(session) = app_handle.try_state::<SessionHistory>() {
             let mut history = session.0.lock().unwrap();
             if let Some(item) = history.iter_mut().find(|i| i.id == id) {
+                session.forget_ocr(id);
                 item.content = new_content.to_string();
                 item.preview = preview.to_string();
                 item.html_content = None;
@@ -476,6 +477,9 @@ fn update_database_with_changes(
                     item.content_type = "text".to_string();
                 }
                 let _ = app_handle.emit("clipboard-updated", item.clone());
+                if item.content_type == "image" {
+                    crate::services::image_ocr::enqueue(app_handle, id);
+                }
                 crate::info!("Session item updated and clipboard-updated event emitted for id: {}", id);
                 return;
             }
@@ -487,6 +491,9 @@ fn update_database_with_changes(
     let state = app_handle.state::<DbState>();
 
     if state.repo.update_entry_content(id, new_content, preview).is_ok() {
+        if new_content.starts_with("data:image/") {
+            crate::services::image_ocr::enqueue(app_handle, id);
+        }
         if let Some(session) = app_handle.try_state::<SessionHistory>() {
             let mut history = session.0.lock().unwrap();
             if let Some(item) = history.iter_mut().find(|i| i.id == id) {

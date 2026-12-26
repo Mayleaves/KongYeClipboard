@@ -13,6 +13,8 @@ import {
     Video
 } from "lucide-react";
 import HtmlContent from "../../../shared/components/HtmlContent";
+import ImagePreviewText from "./ImagePreviewText";
+import { renderCodePreview } from "./CodePreview";
 import { translations } from "../../../locales";
 import { getConciseTime } from "../../../shared/lib/utils";
 import type { CompactPreviewPayload, CompactPreviewReadyPayload } from "../lib/compactPreviewController";
@@ -133,23 +135,27 @@ const CompactPreviewWindow = () => {
     const syncSeqRef = useRef(0);
     const lastEmittedSizeRef = useRef<{ width: number; height: number } | null>(null);
     const sizeSyncInFlightRef = useRef(false);
+    const sizeSyncPendingRef = useRef(false);
+
+    const codePreview = useMemo(() => !payload || payload.masked ? null :
+        renderCodePreview(payload.contentType, payload.content || payload.preview || "", "popover"), [payload]);
 
     const richImageFallbackSrc = useMemo(() => {
-        if (!payload || payload.contentType !== "rich_text" || !payload.htmlContent) return null;
+        if (codePreview || !payload || payload.contentType !== "rich_text" || !payload.htmlContent) return null;
         const { imagePayload } = extractRichImageFallback(payload.htmlContent);
         if (!imagePayload) return null;
         return resolveRichImageSrc(imagePayload);
-    }, [payload]);
+    }, [payload, codePreview]);
 
     const richTextSnapshotSrc = useMemo(() => {
-        if (!payload || payload.contentType !== "rich_text" || !payload.htmlContent) return null;
+        if (codePreview || !payload || payload.contentType !== "rich_text" || !payload.htmlContent) return null;
         if (!payload.richTextSnapshotPreview) return null;
         const { cleanHtml } = extractRichImageFallback(payload.htmlContent);
         return getRichTextSnapshotDataUrl(cleanHtml || payload.htmlContent, {
             width: 560,
             maxHeight: 1200
         });
-    }, [payload]);
+    }, [payload, codePreview]);
 
     const effectiveRichTextSnapshotSrc = snapshotFailed ? null : richTextSnapshotSrc;
     const effectiveRichImageFallbackSrc = richImageFallbackFailed ? null : richImageFallbackSrc;
@@ -185,9 +191,17 @@ const CompactPreviewWindow = () => {
         };
         void initBounds();
 
+        const offClear = listen<number>("compact-preview-clear", ({ payload: id }) => {
+            if (id !== requestIdRef.current) return;
+            syncSeqRef.current++;
+            setPayload(null);
+        });
         const setupPromise = (async () => {
             try {
                 const off = await listen<CompactPreviewPayload>("compact-preview-update", (event) => {
+                    if (cancelled) return;
+                    syncSeqRef.current++;
+                    containerRef.current?.style.removeProperty("--image-card-width");
                     setPayload(event.payload);
                     if (event.payload.requestId) {
                         requestIdRef.current = event.payload.requestId;
@@ -223,13 +237,17 @@ const CompactPreviewWindow = () => {
 
         return () => {
             cancelled = true;
+            offClear.then(off => off()).catch(() => {});
             setupPromise.then((off) => off());
         };
     }, []);
 
     const syncWindowSize = useCallback(async (seq: number) => {
         if (syncSeqRef.current !== seq) return;
-        if (sizeSyncInFlightRef.current) return;
+        if (sizeSyncInFlightRef.current) {
+            sizeSyncPendingRef.current = true;
+            return;
+        }
         const container = containerRef.current;
         if (!container) return;
 
@@ -264,7 +282,8 @@ const CompactPreviewWindow = () => {
                 // cap — ordinary images don't).
                 const boxW = Math.max(40, readCssPx("--preview-media-max-width", 520) - chromeX);
                 const boxH = readCssPx("--preview-media-max-height", 360);
-                const scale = Math.min(1, boxW / nw, boxH / nh);
+                const ocr = container.querySelector<HTMLElement>(".preview-ocr");
+                const scale = Math.min(ocr ? 2 : 1, boxW / nw, boxH / nh);
                 const imgW = Math.round(nw * scale);
                 const imgH = Math.round(nh * scale);
                 // The meta stays on one line; the card is at least wide enough
@@ -276,11 +295,15 @@ const CompactPreviewWindow = () => {
                 const metaMarginY = metaStyle
                     ? (Number.parseFloat(metaStyle.marginTop) || 0) + (Number.parseFloat(metaStyle.marginBottom) || 0)
                     : 0;
-                const MEDIA_CARD_MIN_WIDTH = 260;
+                const minCardWidth = ocr ? Math.min(344, boxW + chromeX) : 260;
                 mediaTarget = {
-                    width: Math.max(imgW + chromeX, MEDIA_CARD_MIN_WIDTH),
-                    height: metaH + metaMarginY + imgH + chromeY
+                    width: Math.max(imgW + chromeX, minCardWidth),
+                    height: metaH + metaMarginY + imgH + chromeY + (ocr ? ocr.offsetHeight + 10 : 0)
                 };
+                if (ocr) {
+                    container.style.setProperty("--image-card-width", `${mediaTarget.width}px`);
+                    container.style.setProperty("--image-height", `${imgH}px`);
+                }
             }
         }
 
@@ -315,6 +338,7 @@ const CompactPreviewWindow = () => {
             }
             if (syncSeqRef.current !== seq) return;
             const scale = await appWindow.scaleFactor();
+            if (syncSeqRef.current !== seq) return;
             const widthPx = physical.width > 2 ? physical.width : Math.max(1, Math.round(width * scale));
             const heightPx = physical.height > 2 ? physical.height : Math.max(1, Math.round(height * scale));
             const ready: CompactPreviewReadyPayload = {
@@ -327,6 +351,10 @@ const CompactPreviewWindow = () => {
             // The window may have been closed; the controller will recreate it.
         } finally {
             sizeSyncInFlightRef.current = false;
+            if (sizeSyncPendingRef.current) {
+                sizeSyncPendingRef.current = false;
+                window.requestAnimationFrame(() => void syncWindowSize(syncSeqRef.current));
+            }
         }
     }, []);
 
@@ -409,6 +437,7 @@ const CompactPreviewWindow = () => {
                 </div>
             );
         }
+        if (codePreview) return codePreview;
         if (payload.contentType === "image") {
             const src = payload.content.startsWith("data:")
                 ? payload.content
@@ -493,10 +522,15 @@ const CompactPreviewWindow = () => {
             );
         }
         return payload.content || payload.preview || "";
-    }, [payload, effectiveRichImageFallbackSrc, effectiveRichTextSnapshotSrc, requestResize]);
+    }, [payload, codePreview, effectiveRichImageFallbackSrc, effectiveRichTextSnapshotSrc, requestResize]);
 
+    if (!payload) return null;
+    const reportPointer = (inside: boolean) => {
+        void emitTo("main", "compact-preview-pointer", { id: payload.requestId, inside }).catch(() => {});
+    };
     return (
-        <div className="compact-preview-root">
+        <div className="compact-preview-root"
+            onMouseEnter={() => reportPointer(true)} onMouseLeave={() => reportPointer(false)}>
             <div
                 ref={containerRef}
                 className={`compact-popover-portal compact-preview-window theme-fluent ${payload?.masked ? "compact-preview-sensitive" : ""} ${payload?.contentType === "image" && !payload?.masked ? "compact-preview-image" : ""} ${!payload?.masked && (payload?.contentType === "image" || payload?.contentType === "video" || !!effectiveRichImageFallbackSrc) ? "compact-preview-media" : ""} ${payload?.colorMode === "light" ? "light-mode" : "dark-mode"}`}
@@ -505,7 +539,7 @@ const CompactPreviewWindow = () => {
                 <div ref={metaRef} className="popover-meta">
                     <div className="meta-row">
                         {getIcon(payload?.contentType || "text")}
-                        <span>{payload?.contentType || "text"}</span>
+                        <span>{translate(`type_${payload.contentType}`, payload.language)}</span>
                     </div>
                     <div className="meta-dot">•</div>
                     <div className="meta-row">
@@ -523,7 +557,10 @@ const CompactPreviewWindow = () => {
                     </div>
                 </div>
                 <div ref={dividerRef} className="popover-divider" />
-                <div ref={contentRef} className="popover-content">{content}</div>
+                <div ref={contentRef} className="popover-content" key={`media-${payload.requestId}`}>{content}</div>
+                {!payload.masked && payload.contentType === "image" && payload.entryId != null && (
+                    <ImagePreviewText key={`ocr-${payload.requestId}`} id={payload.entryId} t={key => translate(key, payload.language)} />
+                )}
             </div>
         </div>
     );

@@ -22,6 +22,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.repository.has_pages
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -30,12 +31,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Read WinPaste version
+      - name: Read app version
         id: version
         run: |
           VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
           echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "WinPaste version: $VERSION"
+          echo "空叶剪切板 v$VERSION"
 
       - name: Setup Pages
         uses: actions/configure-pages@v4

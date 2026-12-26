@@ -12,11 +12,8 @@ interface UseFilteredHistoryOptions {
 // session (unpersisted) text entries are not truncated by the backend.
 // Lowercasing those giant strings on EVERY keystroke copies hundreds of MB
 // per key press — this was the search-time freeze / 2GB memory spike.
-// Base64 images never match a search: only entries with a local address
-// source participate, through that address (source_file_path) — e.g. an
-// image copied from folder "xx1" is found by searching "xx", while a
-// screenshot (no path) is not searchable. Other content is capped so a
-// keystroke never lowercases hundreds of MB.
+// Never search base64. The backend matches OCR text, and the UI can still
+// match a local image path immediately while waiting for search results.
 //
 // SQLite's substr(ch.content, 1, 100000) counts characters, while this slice is
 // taken in UTF-16 code units. One character is at most 2 UTF-16 units (and at
@@ -33,8 +30,6 @@ const isDataUrl = (s: string): boolean => s.slice(0, 5).toLowerCase() === "data:
 
 const getSearchableContent = (item: ClipboardEntry): string => {
   const content = item.content;
-  // Base64 images arrive in the list with empty content (thumbnail only);
-  // their local address source (source_file_path) is what participates.
   if (!content || isDataUrl(content)) {
     return item.source_file_path ?? "";
   }
@@ -51,7 +46,7 @@ export const useFilteredHistory = ({
   typeFilter
 }: UseFilteredHistoryOptions) => {
   return useMemo(() => {
-    const lowerSearch = search.toLowerCase();
+    const lowerSearch = search.trim().toLowerCase();
 
     const filtered = history.filter((item) => {
       if (typeFilter && item.content_type !== typeFilter) {
@@ -67,6 +62,11 @@ export const useFilteredHistory = ({
       }
 
       if (!lowerSearch) return true;
+
+      // OCR text stays out of the list. Drop an old match when the query
+      // changes or an image is tagged sensitive while search is open.
+      if (item.content_type === "image" && item.imageMatchQuery === lowerSearch &&
+          !item.tags?.some(tag => /^(sensitive|密码|password)$/i.test(tag.trim()))) return true;
 
       // Normal search: content (or local address), source app, or tags.
       // source_app MUST be checked here too — the backend search already

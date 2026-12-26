@@ -202,7 +202,7 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
     // Migration 11: Searchable origin path for embedded image/video entries.
     // Images copied from disk are embedded as data: URLs (so preview/paste
     // survive file moves), but their original path is kept here so searching
-    // the folder name still finds them. Screenshots keep NULL → unsearchable.
+    // the folder name still finds them. Screenshots have no source path.
     if current_version < 11 {
         if !has_column(conn, "clipboard_history", "source_file_path")? {
             conn.execute(
@@ -278,6 +278,68 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
             END;
         ")?;
         conn.execute("INSERT INTO schema_migrations (version) VALUES (12)", [])?;
+    }
+
+    // The OCR worker fills this local cache asynchronously, including old
+    // screenshots. Only normalized text is searchable. A successful empty
+    // result still has a row, so the same image is not scanned on every run.
+    if current_version < 13 {
+        conn.execute_batch("
+            CREATE VIRTUAL TABLE IF NOT EXISTS image_ocr_fts USING fts5(
+                search_text,
+                raw_text UNINDEXED,
+                width UNINDEXED,
+                height UNINDEXED,
+                language UNINDEXED,
+                tokenize='trigram'
+            );
+
+            CREATE TRIGGER IF NOT EXISTS image_ocr_ad AFTER DELETE ON clipboard_history
+            WHEN old.content_type = 'image' BEGIN
+                DELETE FROM image_ocr_fts WHERE rowid = old.id;
+            END;
+
+            -- INSERT OR REPLACE can reuse a rowid without firing DELETE.
+            CREATE TRIGGER IF NOT EXISTS image_ocr_ai AFTER INSERT ON clipboard_history BEGIN
+                DELETE FROM image_ocr_fts WHERE rowid = new.id;
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS image_ocr_au
+            AFTER UPDATE OF content, content_type, is_external, tags ON clipboard_history
+            WHEN old.content_type = 'image' AND (
+                new.content_type <> old.content_type OR new.content <> old.content
+                OR new.is_external <> old.is_external
+                OR (new.tags <> old.tags AND EXISTS (
+                    SELECT 1 FROM json_each(CASE WHEN json_valid(new.tags) THEN new.tags ELSE '[]' END)
+                    WHERE value COLLATE NOCASE IN ('sensitive', '密码', 'password')
+                ))
+            ) BEGIN
+                DELETE FROM image_ocr_fts WHERE rowid = old.id;
+            END;
+
+            -- Tag updates can precede both the JSON cache and encryption.
+            CREATE TRIGGER IF NOT EXISTS image_ocr_tag_ai AFTER INSERT ON entry_tags
+            WHEN new.tag COLLATE NOCASE IN ('sensitive', '密码', 'password') BEGIN
+                DELETE FROM image_ocr_fts WHERE rowid = new.entry_id;
+            END;
+            CREATE TRIGGER IF NOT EXISTS image_ocr_tag_au AFTER UPDATE ON entry_tags
+            WHEN new.tag COLLATE NOCASE IN ('sensitive', '密码', 'password') BEGIN
+                DELETE FROM image_ocr_fts WHERE rowid = new.entry_id;
+            END;
+        ")?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (13)", [])?;
+    }
+
+    // Earlier releases seeded session-only history. Change that default once,
+    // so a user who turns persistence off afterwards keeps their choice.
+    if current_version < 14 {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE settings SET value = 'true' WHERE key = 'app.persistent' AND value = 'false'",
+            [],
+        )?;
+        tx.execute("INSERT INTO schema_migrations (version) VALUES (14)", [])?;
+        tx.commit()?;
     }
 
     Ok(())

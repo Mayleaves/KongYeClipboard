@@ -30,33 +30,28 @@ if (-not (Test-NodeVersion $currentNode)) {
 }
 
 $version = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
+$productName = (Get-Content (Join-Path $root 'src-tauri\tauri.conf.json') -Raw -Encoding UTF8 | ConvertFrom-Json).productName
 $nsisDir = Join-Path $root 'src-tauri\target\release\bundle\nsis'
-$portableExe = Join-Path $root 'src-tauri\target\release\winpaste-app.exe'
 $outDir = Join-Path $root 'artifacts\release'
 
 Write-Host '==> 1/2 Building NSIS installer...'
 & npm.cmd run build:installer
 if ($LASTEXITCODE -ne 0) { throw "Installer build failed (exit $LASTEXITCODE)" }
 
-Write-Host '==> 2/2 Building portable single-file exe...'
-& npm.cmd run build:portable
-if ($LASTEXITCODE -ne 0) { throw "Portable build failed (exit $LASTEXITCODE)" }
-
 if (-not (Test-Path $nsisDir)) { throw "NSIS output directory not found: $nsisDir" }
-if (-not (Test-Path $portableExe)) { throw "Portable exe not found: $portableExe" }
 
-$setup = Get-ChildItem $nsisDir -Filter '*-setup.exe' -File |
+$setup = Get-ChildItem $nsisDir -Filter "*_${version}_x64-setup.exe" -File |
     Sort-Object LastWriteTime -Descending |
     Select-Object -First 1
 if (-not $setup) { throw "No NSIS installer found in $nsisDir" }
 
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-$installerOut = Join-Path $outDir ("WinPaste_{0}_x64-setup.exe" -f $version)
-$portableOut = Join-Path $outDir ("WinPaste_{0}_x64-portable.exe" -f $version)
+$installerOut = Join-Path $outDir ("{0}_{1}_x64-setup.exe" -f $productName, $version)
 Copy-Item $setup.FullName $installerOut -Force
-Copy-Item $portableExe $portableOut -Force
+Write-Host '==> 2/2 Packaging the same release binary for use without installation...'
+& (Join-Path $PSScriptRoot 'package-windows.ps1')
 
 Write-Host ''
 Write-Host 'Release files:'
 Write-Host "  $installerOut"
-Write-Host "  $portableOut"
+Write-Host "  $outDir\${productName}_${version}_x64.zip"

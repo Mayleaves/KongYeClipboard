@@ -350,7 +350,7 @@ impl EmojiDropTarget {
     }
 
     fn ensure_temp_dir() -> Option<PathBuf> {
-        let dir = std::env::temp_dir().join("winpaste_DragDrop");
+        let dir = std::env::temp_dir().join(format!("{}_DragDrop", crate::APP_DISPLAY_NAME));
         if std::fs::create_dir_all(&dir).is_err() {
             return None;
         }

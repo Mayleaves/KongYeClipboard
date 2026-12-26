@@ -53,7 +53,7 @@ fn is_search_stale(gen: u64) -> bool {
 /// tokenizer treats as a literal substring pattern (works for CJK too,
 /// unlike token-prefix matching). Returns None for terms the trigram
 /// tokenizer cannot match (< 3 characters) — callers fall back to the
-/// legacy LIKE scan for those.
+/// literal substring checks for those.
 fn build_fts_match(term: &str) -> Option<String> {
     let trimmed = term.trim();
     if trimmed.chars().count() < 3 {
@@ -81,9 +81,16 @@ type SearchRawRow = (
     Option<String>, // source_file_path
 );
 
-/// Column list shared by every search query shape (LIKE / FTS / sensitive
-/// scan). Order must match `map_search_row`.
-const SEARCH_SELECT_COLS: &str = "ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.source_file_path";
+/// The search UI fetches raster thumbnails by id. Never collect hundreds
+/// of multi-MB data URLs just to return the matches. Keep the column order
+/// in sync with `map_search_row`.
+const SEARCH_SELECT_COLS: &str = "ch.id, ch.content_type,
+    CASE WHEN ch.content_type = 'image'
+          AND substr(ch.content, 1, 11) LIKE 'data:image/'
+          AND substr(ch.content, 1, 14) NOT LIKE 'data:image/svg'
+         THEN '' ELSE ch.content END,
+    ch.html_content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags,
+    ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.source_file_path";
 
 /// Run a search query and collect raw rows. The caller holds the connection
 /// lock; keep this strictly to SQL I/O (no decryption) so the lock is held
@@ -845,6 +852,176 @@ impl SqliteClipboardRepository {
             Ok(None)
         }
     }
+
+    pub fn search_filtered(
+        &self,
+        query: &str,
+        limit: i32,
+        content_type: Option<&str>,
+        include_ocr: bool,
+    ) -> Result<Vec<ClipboardEntry>, String> {
+        let term = query.trim().to_lowercase();
+        if term.is_empty() || limit <= 0 { return Ok(Vec::new()); }
+        let my_gen = current_search_generation();
+        let ocr_key = (include_ocr && matches!(content_type, None | Some("image")))
+            .then(|| crate::services::image_ocr::search_key(query))
+            .filter(|key| !key.is_empty());
+        let sensitive_tags_sql = format!("({})", crate::database::SENSITIVE_TAGS.iter()
+            .map(|t| format!("'{}'", t.replace('\'', "''")))
+            .collect::<Vec<_>>().join(","));
+        let not_sensitive = format!("NOT EXISTS (
+            SELECT 1 FROM entry_tags se WHERE se.entry_id = ch.id
+            AND se.tag COLLATE NOCASE IN {sensitive_tags_sql}
+        )");
+        // Portable builds search ordinary content directly. OCR is never
+        // matched for a sensitive entry in either build.
+        let plain_guard = if cfg!(feature = "portable") { "1" } else { not_sensitive.as_str() };
+
+        // Normalization can turn a long query into fewer than three OCR
+        // characters. Choose the two trigram lookups independently, and
+        // use literal substring checks (including '%' and '_') otherwise.
+        let search_rows = |use_fts: bool| {
+            let phrase = build_fts_match(&term).filter(|_| use_fts);
+            let ocr_phrase = ocr_key.as_deref().and_then(build_fts_match).filter(|_| use_fts);
+            let content_match = if phrase.is_some() {
+                "ch.id IN (SELECT rowid FROM clipboard_fts WHERE clipboard_fts MATCH ?4)"
+            } else {
+                "(ch.content NOT LIKE 'data:%' AND instr(lower(substr(ch.content, 1, 100000)), ?4) > 0)
+                 OR instr(lower(ch.source_file_path), ?4) > 0
+                 OR instr(lower(ch.source_app), ?4) > 0"
+            };
+            let ocr_match = if ocr_phrase.is_some() {
+                "image_ocr_fts MATCH ?5"
+            } else {
+                "instr(search_text, ?5) > 0"
+            };
+            let sql = format!(
+                "SELECT {SEARCH_SELECT_COLS}
+                 FROM clipboard_history ch
+                 WHERE (?2 IS NULL OR ch.content_type = ?2)
+                   AND {plain_guard}
+                   AND (
+                     {content_match}
+                     OR EXISTS (SELECT 1 FROM entry_tags et
+                                WHERE et.entry_id = ch.id AND instr(lower(et.tag), ?1) > 0)
+                     OR (?5 IS NOT NULL AND ch.content_type = 'image'
+                         AND ch.id IN (SELECT rowid FROM image_ocr_fts WHERE {ocr_match})
+                         AND NOT EXISTS (SELECT 1 FROM entry_tags ot WHERE ot.entry_id = ch.id
+                                         AND ot.tag COLLATE NOCASE IN ('sensitive', '密码', 'password')))
+                   )
+                 ORDER BY ch.timestamp DESC, ch.id DESC
+                 LIMIT ?3"
+            );
+            let conn = self.conn.lock().map_err(|e| e.to_string())?;
+            run_search_query(&conn, &sql, params![
+                &term, content_type, limit,
+                phrase.as_deref().unwrap_or(&term),
+                ocr_phrase.as_deref().or(ocr_key.as_deref()),
+            ])
+        };
+        let raw_rows = search_rows(true).or_else(|_| search_rows(false))?;
+        if is_search_stale(my_gen) {
+            return Ok(Vec::new());
+        }
+
+        #[cfg(feature = "portable")]
+        {
+            Ok(raw_rows.into_iter().map(|r| self.search_raw_row_to_entry(r)).collect())
+        }
+
+        #[cfg(not(feature = "portable"))]
+        {
+            let mut results: Vec<ClipboardEntry> = Vec::new();
+            let mut seen: HashSet<i64> = HashSet::new();
+            for raw in raw_rows {
+                let entry = self.search_raw_row_to_entry(raw);
+                if seen.insert(entry.id) {
+                    results.push(entry);
+                }
+            }
+
+            // Read 500 rows at a time and release the lock while decrypting
+            // so paste operations can slip in between batches.
+            if results.len() < limit as usize {
+                let mut cursor_ts = i64::MAX;
+                let mut cursor_id = i64::MAX;
+                let batch_size: i32 = 500;
+                let enc_like = format!("{}%", ENCRYPT_PREFIX);
+                let sql_sensitive = format!(
+                    "SELECT {cols}
+                     FROM clipboard_history ch
+                     WHERE (
+                         EXISTS (
+                             SELECT 1 FROM entry_tags se
+                             WHERE se.entry_id = ch.id
+                               AND se.tag COLLATE NOCASE IN {tags}
+                         )
+                         OR ch.content LIKE ?1
+                         OR ch.preview LIKE ?1
+                         OR ch.html_content LIKE ?1
+                     )
+                       AND (?5 IS NULL OR ch.content_type = ?5)
+                       AND ((ch.timestamp < ?2) OR (ch.timestamp = ?2 AND ch.id < ?3))
+                     ORDER BY ch.timestamp DESC, ch.id DESC
+                     LIMIT ?4",
+                    cols = SEARCH_SELECT_COLS,
+                    tags = sensitive_tags_sql
+                );
+
+                loop {
+                    if is_search_stale(my_gen) {
+                        break;
+                    }
+
+                    let batch_raw: Vec<SearchRawRow> = {
+                        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+                        run_search_query(
+                            &conn,
+                            &sql_sensitive,
+                            &[&enc_like as &dyn rusqlite::ToSql, &cursor_ts, &cursor_id, &batch_size, &content_type],
+                        )?
+                    };
+
+                    if batch_raw.is_empty() {
+                        break;
+                    }
+
+                    if let Some(last) = batch_raw.last() {
+                        cursor_ts = last.5;
+                        cursor_id = last.0;
+                    }
+
+                    for raw in batch_raw {
+                        let entry = self.search_raw_row_to_entry(raw);
+                        let matches = entry.searchable_text().to_lowercase().contains(&term)
+                            || entry.source_file_path.as_deref().is_some_and(|p| p.to_lowercase().contains(&term))
+                            || entry.source_app.to_lowercase().contains(&term)
+                            || entry
+                                .tags
+                                .iter()
+                                .any(|t| t.to_lowercase().contains(&term));
+
+                        if matches && seen.insert(entry.id) {
+                            results.push(entry);
+                            if results.len() >= limit as usize {
+                                break;
+                            }
+                        }
+                    }
+
+                    if results.len() >= limit as usize {
+                        break;
+                    }
+                }
+            }
+
+            results.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then(b.id.cmp(&a.id)));
+            if results.len() > limit as usize {
+                results.truncate(limit as usize);
+            }
+            Ok(results)
+        }
+    }
 }
 
 impl ClipboardRepository for SqliteClipboardRepository {
@@ -963,225 +1140,8 @@ impl ClipboardRepository for SqliteClipboardRepository {
     }
 
     fn search(&self, query: &str, limit: i32) -> Result<Vec<ClipboardEntry>, String> {
-        let term = query.trim().to_lowercase();
-        if term.is_empty() { return Ok(Vec::new()); }
-
-        // Capture before doing any work: if a newer keystroke bumps the
-        // generation while we run, the batch boundaries below bail out
-        // early instead of piling up behind stale work on the DB mutex.
-        let my_gen = current_search_generation();
-
-        #[cfg(feature = "portable")]
-        {
-            // Portable version: data is NOT encrypted. FTS trigram index for
-            // >= 3 char terms, legacy LIKE scan for shorter ones.
-            let like_sql = format!(
-                "SELECT DISTINCT {cols}
-                 FROM clipboard_history ch
-                 LEFT JOIN entry_tags et ON ch.id = et.entry_id
-                 WHERE (ch.content NOT LIKE 'data:%' AND substr(ch.content, 1, 100000) LIKE '%' || ?1 || '%')
-                    OR ch.source_file_path LIKE '%' || ?1 || '%'
-                    OR ch.source_app LIKE '%' || ?1 || '%'
-                    OR et.tag LIKE '%' || ?1 || '%'
-                 ORDER BY ch.timestamp DESC
-                 LIMIT ?2",
-                cols = SEARCH_SELECT_COLS
-            );
-            let fts_sql = format!(
-                "SELECT DISTINCT {cols}
-                 FROM clipboard_history ch
-                 LEFT JOIN entry_tags et ON ch.id = et.entry_id
-                 WHERE ch.id IN (SELECT rowid FROM clipboard_fts WHERE clipboard_fts MATCH ?1)
-                    OR et.tag LIKE '%' || ?2 || '%'
-                 ORDER BY ch.timestamp DESC
-                 LIMIT ?3",
-                cols = SEARCH_SELECT_COLS
-            );
-
-            let raw_rows: Vec<SearchRawRow> = {
-                let conn = self.conn.lock().map_err(|e| e.to_string())?;
-                match build_fts_match(&term) {
-                    Some(fts_query) => run_search_query(&conn, &fts_sql, &[&fts_query as &dyn rusqlite::ToSql, &term, &limit])
-                        // FTS missing/rejected -> behave exactly like before.
-                        .or_else(|_| run_search_query(&conn, &like_sql, &[&term as &dyn rusqlite::ToSql, &limit]))?,
-                    None => run_search_query(&conn, &like_sql, &[&term as &dyn rusqlite::ToSql, &limit])?,
-                }
-            }; // connection lock released here
-
-            if is_search_stale(my_gen) {
-                return Ok(Vec::new());
-            }
-            Ok(raw_rows.into_iter().map(|r| self.search_raw_row_to_entry(r)).collect())
-        }
-
-        #[cfg(not(feature = "portable"))]
-        {
-            let mut results: Vec<ClipboardEntry> = Vec::new();
-            let mut seen: HashSet<i64> = HashSet::new();
-
-            let sensitive_tags_sql = {
-                let tags = crate::database::SENSITIVE_TAGS;
-                let parts: Vec<String> = tags
-                    .iter()
-                    .map(|t| format!("'{}'", t.replace('\'', "''")))
-                    .collect();
-                format!("({})", parts.join(","))
-            };
-
-            // 1) SQL search for non-sensitive (plaintext) entries.
-            // FTS trigram index for >= 3 char terms (same substring
-            // semantics as LIKE -- base64 `data:` images are stored empty in
-            // the index so they still never match, and local address sources
-            // participate through source_file_path); shorter terms keep the
-            // legacy LIKE scan. Only the query runs under the connection
-            // lock; AES decryption of matched rows happens AFTER the lock is
-            // released, so a paste never waits for decrypt work.
-            let like_sql = format!(
-                "SELECT DISTINCT {cols}
-                 FROM clipboard_history ch
-                 LEFT JOIN entry_tags et ON ch.id = et.entry_id
-                 WHERE NOT EXISTS (
-                     SELECT 1 FROM entry_tags se
-                     WHERE se.entry_id = ch.id
-                       AND se.tag COLLATE NOCASE IN {tags}
-                 )
-                   AND (
-                     (ch.content NOT LIKE 'data:%' AND substr(ch.content, 1, 100000) LIKE '%' || ?1 || '%')
-                     OR ch.source_file_path LIKE '%' || ?1 || '%'
-                     OR ch.source_app LIKE '%' || ?1 || '%'
-                     OR et.tag LIKE '%' || ?1 || '%'
-                   )
-                 ORDER BY ch.timestamp DESC, ch.id DESC
-                 LIMIT ?2",
-                cols = SEARCH_SELECT_COLS,
-                tags = sensitive_tags_sql
-            );
-            let fts_sql = format!(
-                "SELECT DISTINCT {cols}
-                 FROM clipboard_history ch
-                 LEFT JOIN entry_tags et ON ch.id = et.entry_id
-                 WHERE NOT EXISTS (
-                     SELECT 1 FROM entry_tags se
-                     WHERE se.entry_id = ch.id
-                       AND se.tag COLLATE NOCASE IN {tags}
-                 )
-                   AND (
-                     ch.id IN (SELECT rowid FROM clipboard_fts WHERE clipboard_fts MATCH ?1)
-                     OR et.tag LIKE '%' || ?2 || '%'
-                   )
-                 ORDER BY ch.timestamp DESC, ch.id DESC
-                 LIMIT ?3",
-                cols = SEARCH_SELECT_COLS,
-                tags = sensitive_tags_sql
-            );
-
-            let raw_rows: Vec<SearchRawRow> = {
-                let conn = self.conn.lock().map_err(|e| e.to_string())?;
-                match build_fts_match(&term) {
-                    Some(fts_query) => run_search_query(&conn, &fts_sql, &[&fts_query as &dyn rusqlite::ToSql, &term, &limit])
-                        // FTS missing/rejected -> behave exactly like before.
-                        .or_else(|_| run_search_query(&conn, &like_sql, &[&term as &dyn rusqlite::ToSql, &limit]))?,
-                    None => run_search_query(&conn, &like_sql, &[&term as &dyn rusqlite::ToSql, &limit])?,
-                }
-            }; // connection lock released here
-
-            // A newer keystroke superseded this search while the query ran;
-            // skip the decryption work, the caller discards these anyway.
-            if is_search_stale(my_gen) {
-                return Ok(results);
-            }
-
-            for raw in raw_rows {
-                let entry = self.search_raw_row_to_entry(raw);
-                if seen.insert(entry.id) {
-                    results.push(entry);
-                }
-            }
-
-            // 2) Decrypt-scan sensitive or encrypted entries (only if
-            //    needed). Each batch takes the connection lock only long
-            //    enough to READ 500 rows, then decrypts and matches with the
-            //    lock released -- paste operations slip in between batches
-            //    instead of waiting for the whole encrypted history.
-            if results.len() < limit as usize {
-                let mut cursor_ts = i64::MAX;
-                let mut cursor_id = i64::MAX;
-                let batch_size: i32 = 500;
-                let enc_like = format!("{}%", ENCRYPT_PREFIX);
-                let sql_sensitive = format!(
-                    "SELECT {cols}
-                     FROM clipboard_history ch
-                     WHERE (
-                         EXISTS (
-                             SELECT 1 FROM entry_tags se
-                             WHERE se.entry_id = ch.id
-                               AND se.tag COLLATE NOCASE IN {tags}
-                         )
-                         OR ch.content LIKE ?1
-                         OR ch.preview LIKE ?1
-                         OR ch.html_content LIKE ?1
-                     )
-                       AND ((ch.timestamp < ?2) OR (ch.timestamp = ?2 AND ch.id < ?3))
-                     ORDER BY ch.timestamp DESC, ch.id DESC
-                     LIMIT ?4",
-                    cols = SEARCH_SELECT_COLS,
-                    tags = sensitive_tags_sql
-                );
-
-                loop {
-                    if is_search_stale(my_gen) {
-                        break;
-                    }
-
-                    let batch_raw: Vec<SearchRawRow> = {
-                        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-                        run_search_query(
-                            &conn,
-                            &sql_sensitive,
-                            &[&enc_like as &dyn rusqlite::ToSql, &cursor_ts, &cursor_id, &batch_size],
-                        )?
-                    };
-
-                    if batch_raw.is_empty() {
-                        break;
-                    }
-
-                    if let Some(last) = batch_raw.last() {
-                        cursor_ts = last.5;
-                        cursor_id = last.0;
-                    }
-
-                    for raw in batch_raw {
-                        let entry = self.search_raw_row_to_entry(raw);
-                        let matches = entry.searchable_text().to_lowercase().contains(&term)
-                            || entry.source_app.to_lowercase().contains(&term)
-                            || entry
-                                .tags
-                                .iter()
-                                .any(|t| t.to_lowercase().contains(&term));
-
-                        if matches && seen.insert(entry.id) {
-                            results.push(entry);
-                            if results.len() >= limit as usize {
-                                break;
-                            }
-                        }
-                    }
-
-                    if results.len() >= limit as usize {
-                        break;
-                    }
-                }
-            }
-
-            results.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then(b.id.cmp(&a.id)));
-            if results.len() > limit as usize {
-                results.truncate(limit as usize);
-            }
-            Ok(results)
-        }
+        self.search_filtered(query, limit, None, true)
     }
-
 
     fn delete(&self, id: i64, data_dir: Option<&std::path::Path>) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;

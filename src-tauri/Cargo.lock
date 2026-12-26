@@ -2511,6 +2511,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "kongye-clipboard"
+version = "1.10.0"
+dependencies = [
+ "arboard",
+ "base64 0.22.1",
+ "chrono",
+ "dotenvy",
+ "futures",
+ "image",
+ "machine-uid",
+ "mime_guess",
+ "rayon",
+ "regex",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-dialog",
+ "tauri-plugin-fs",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-http",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-sql",
+ "tauri-plugin-window-state",
+ "tokio",
+ "tokio-util",
+ "urlencoding",
+ "uuid",
+ "webpki-roots 0.26.11",
+ "window-vibrancy 0.7.1",
+ "windows",
+ "windows-core 0.61.2",
+ "windows-version",
+ "winreg 0.55.0",
+]
+
+[[package]]
 name = "kuchikiki"
 version = "0.8.8-speedreader"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7098,50 +7142,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a5364e9d77fcdeeaa6062ced926ee3381faa2ee02d3eb83a5c27a8825540829"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "winpaste-app"
-version = "1.9.3"
-dependencies = [
- "arboard",
- "base64 0.22.1",
- "chrono",
- "dotenvy",
- "futures",
- "image",
- "machine-uid",
- "mime_guess",
- "rayon",
- "regex",
- "reqwest 0.12.28",
- "rusqlite",
- "rustls",
- "serde",
- "serde_json",
- "sha2",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-dialog",
- "tauri-plugin-fs",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-http",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "tauri-plugin-sql",
- "tauri-plugin-window-state",
- "tokio",
- "tokio-util",
- "urlencoding",
- "uuid",
- "webpki-roots 0.26.11",
- "window-vibrancy 0.7.1",
- "windows",
- "windows-core 0.61.2",
- "windows-version",
- "winreg 0.55.0",
 ]
 
 [[package]]

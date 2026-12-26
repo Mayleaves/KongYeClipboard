@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useHistoryStore } from "../store/historyStore";
 import { useSettingsStore } from "../store/settingsStore";
 import type { ClipboardEntry } from "../types";
@@ -12,6 +13,8 @@ export const useHistoryFetch = ({
   debouncedSearch
 }: UseHistoryFetchOptions) => {
   const {
+    search,
+    isComposing,
     typeFilter,
     currentOffset,
     history,
@@ -43,6 +46,8 @@ export const useHistoryFetch = ({
   }, [history.length]);
 
   const PAGE_SIZE = 200;
+  const query = debouncedSearch.trim();
+  const tagOnly = /^tag:/i.test(query);
 
   const fetchHistory = useCallback(
     async (reset = false) => {
@@ -58,18 +63,13 @@ export const useHistoryFetch = ({
 
         let data: ClipboardEntry[] = [];
 
-        const hasSearch = debouncedSearch && debouncedSearch.trim().length > 0;
-
-        if (hasSearch) {
-          let term = debouncedSearch;
-          if (term.startsWith("tag:")) {
-            term = term.slice(4);
-          }
-
+        if (query) {
           try {
             data = await invoke<ClipboardEntry[]>("search_clipboard_history", {
-              searchTerm: term,
-              limit: 200
+              searchTerm: tagOnly ? query.slice(4).trim() : query,
+              contentType: typeFilter,
+              includeOcr: !tagOnly,
+              limit: PAGE_SIZE
             });
           } catch (e) {
             console.error("Search failed, falling back", e);
@@ -77,7 +77,10 @@ export const useHistoryFetch = ({
           }
 
           if (seq !== fetchSeqRef.current) return;
-          setHistory(data);
+          const imageMatchQuery = query.toLowerCase();
+          setHistory(tagOnly ? data : data.map(item =>
+            item.content_type === "image" ? { ...item, imageMatchQuery } : item
+          ));
           setCurrentOffset(data.length);
           setHasMore(false);
         } else {
@@ -85,7 +88,7 @@ export const useHistoryFetch = ({
           const rawData = await invoke<ClipboardEntry[]>("get_clipboard_history", {
             limit: requestedLimit,
             offset: baseOffset,
-            content_type: typeFilter || undefined
+            contentType: typeFilter
           });
 
           if (seq !== fetchSeqRef.current) return;
@@ -118,7 +121,8 @@ export const useHistoryFetch = ({
       }
     },
     [
-      debouncedSearch,
+      query,
+      tagOnly,
       typeFilter,
       persistentLimit,
       persistentLimitEnabled,
@@ -127,6 +131,35 @@ export const useHistoryFetch = ({
       setHistory
     ]
   );
+
+  // Batch newly indexed screenshots only while they could affect this search.
+  // A steady backfill should still surface new matches before it finishes.
+  const watchOcr = !!query && !tagOnly && (!typeFilter || typeFilter === "image")
+    && !isComposing && search.trim() === query;
+  useEffect(() => {
+    if (!watchOcr) return;
+    let disposed = false;
+    let pending = false;
+    let timer: number | undefined;
+    const schedule = () => {
+      if (disposed) return;
+      pending = true;
+      if (timer !== undefined) return;
+      timer = window.setTimeout(async () => {
+        pending = false;
+        await fetchHistory(true);
+        timer = undefined;
+        // Even a slow search gets to finish before we query the next batch.
+        if (pending) schedule();
+      }, 750);
+    };
+    const unlisten = listen("clipboard-ocr-indexed", schedule);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      unlisten.then(stop => stop());
+    };
+  }, [watchOcr, fetchHistory]);
 
   const loadMoreHistory = useCallback(async () => {
     if (loadingRef.current || isLoadingMore || !hasMore) return;

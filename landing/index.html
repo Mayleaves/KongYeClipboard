@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>WinPaste — 轻量高效的 Windows 剪贴板工具</title>
+  <title>空叶剪切板 — 轻量高效的 Windows 剪贴板工具</title>
   <meta name="description"
     content="一款快速、轻量的 Windows 剪贴板增强工具。键盘驱动、光标感知、多格式捕获。基于 Rust 和 Tauri 构建。">
   <link rel="icon" href="logo.png" type="image/png">
@@ -802,13 +802,13 @@
   <nav>
     <a href="#" class="nav-brand">
       <img src="logo.png" alt="" width="28" height="28">
-      WinPaste
+      空叶剪切板
     </a>
     <div class="nav-right">
       <div class="nav-links">
         <a href="#features" data-i18n="nav_features">Features</a>
         <a href="#how" data-i18n="nav_how">How it works</a>
-        <a href="https://github.com/eq1024/WinPaste" target="_blank" rel="noopener" data-i18n="nav_github">GitHub</a>
+        <a href="https://github.com/Mayleaves/KongYeClipboard" target="_blank" rel="noopener" data-i18n="nav_github">GitHub</a>
         <a href="#download" class="nav-cta" data-i18n="nav_download">Download</a>
       </div>
       <button class="lang-toggle" id="langToggle" aria-label="Switch language">EN</button>
@@ -837,7 +837,7 @@
             </svg>
             <span data-i18n="hero_download_btn">Download v{{VERSION}}</span>
           </a>
-          <a href="https://github.com/eq1024/WinPaste" target="_blank" rel="noopener" class="btn btn-secondary">
+          <a href="https://github.com/Mayleaves/KongYeClipboard" target="_blank" rel="noopener" class="btn btn-secondary">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
               <path
                 d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
@@ -850,7 +850,7 @@
 
       <div class="hero-visual" aria-hidden="true">
         <div class="tilt-card" id="tiltCard">
-          <img src="hero.png" alt="WinPaste screenshot">
+          <img src="hero.png" alt="空叶剪切板">
         </div>
       </div>
     </section>
@@ -878,8 +878,7 @@
       <div class="section-header">
         <p class="section-eyebrow" data-i18n="section_features_eyebrow">Features</p>
         <h2 data-i18n="section_features_title">Everything you need, nothing you don't.</h2>
-        <p data-i18n="section_features_desc">WinPaste strips away the bloat. Every feature earns its place through daily
-          use.</p>
+        <p data-i18n="section_features_desc">空叶剪切板 lets you find earlier copies, pin frequently used items and paste them in order.</p>
       </div>
       <div class="features-grid">
         <div class="feature-card">
@@ -893,7 +892,7 @@
         <div class="feature-card">
           <div class="feature-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg></div>
           <h3 data-i18n="feat_lightweight_title">Lightweight Mode</h3>
-          <p data-i18n="feat_lightweight_desc">Toggle record-only mode from the tray: the main window and WebView are released while WinPaste keeps capturing in the background with zero windows. Restore the panel whenever you need it.</p>
+          <p data-i18n="feat_lightweight_desc">Switch to record-only mode from the tray. 空叶剪切板 closes the main window and WebView while it keeps recording in the background.</p>
         </div>
         <div class="feature-card">
           <div class="feature-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -1003,8 +1002,7 @@
         <div class="step">
           <span class="step-tag copy" data-i18n="step_copy_tag">Copy</span>
           <h3 data-i18n="step_copy_title">Copy anything, anywhere</h3>
-          <p data-i18n="step_copy_desc">WinPaste silently records every clipboard change in the background. Text,
-            images, files, code — it all lands in your history with the source app tagged.</p>
+          <p data-i18n="step_copy_desc">空叶剪切板 records copied text, images, files and code, along with the app each item came from.</p>
         </div>
         <div class="step">
           <span class="step-tag invoke" data-i18n="step_invoke_tag">Invoke</span>
@@ -1031,11 +1029,9 @@
             <h2><span data-i18n="spotlight_title_before">Rust-powered.</span> <span
                 data-i18n="spotlight_title_accent">Reliable by design.</span></h2>
             <p data-i18n_html="spotlight_p1">
-              WinPaste's core engine is built in <strong>Rust</strong> — memory-safe, no GC pauses.
-              A low-level <strong>WH_KEYBOARD_LL</strong> hook combined with
-              <strong>WS_EX_NOACTIVATE</strong> window styling runs fire-and-forget;
-              heavy lifting is dispatched to async <strong>Tokio</strong> workers so the
-              input pipeline never stalls.
+              空叶剪切板 uses <strong>Rust</strong> for its core engine.
+              A low-level keyboard hook handles shortcuts while <strong>Tokio</strong>
+              workers process background tasks.
             </p>
             <p style="margin-top:1rem" data-i18n_html="spotlight_p2">
               A <strong>Single Source of Truth</strong> (SSOT) state machine eliminates the race
@@ -1056,7 +1052,7 @@
       <h2 data-i18n="download_title">Ready to upgrade your clipboard?</h2>
       <p data-i18n="download_desc">Free, open source, Windows 10 and 11. No sign-up, no telemetry.</p>
       <div class="download-card">
-        <a href="https://github.com/eq1024/WinPaste/releases/download/v{{VERSION}}/WinPaste_{{VERSION}}_x64-setup.exe"
+        <a href="https://github.com/Mayleaves/KongYeClipboard/releases/latest"
           class="btn btn-primary" style="font-size:1.05rem; padding:0.9rem 2.2rem;">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
             stroke-linecap="round">
@@ -1067,8 +1063,7 @@
           <span data-i18n="download_btn">Download for Windows</span>
         </a>
         <p class="download-info">
-          <span data-i18n="download_info">Version <span>v{{VERSION}}</span> &middot; Windows 10/11 &middot; x64 &middot;
-            ~4 MB</span>
+          <span data-i18n="download_info">Version v{{VERSION}} · Windows 10/11 · x64</span>
         </p>
       </div>
     </section>
@@ -1076,10 +1071,10 @@
 
   <footer>
     <div class="container">
-      <span data-i18n="footer_copy">WinPaste; 2025 &middot; GNU Licensed</span>
+      <span data-i18n="footer_copy">空叶剪切板 · Original work © 2026 LongDz · GNU GPL v3+</span>
       <div class="footer-links">
-        <a href="https://github.com/eq1024/WinPaste" target="_blank" rel="noopener" data-i18n="footer_github">GitHub</a>
-        <a href="https://github.com/eq1024/WinPaste/releases" target="_blank" rel="noopener"
+        <a href="https://github.com/Mayleaves/KongYeClipboard" target="_blank" rel="noopener" data-i18n="footer_github">GitHub</a>
+        <a href="https://github.com/Mayleaves/KongYeClipboard/releases" target="_blank" rel="noopener"
           data-i18n="footer_releases">Releases</a>
         <a href="https://github.com/jimuzhe/tiez-clipboard" target="_blank" rel="noopener"
           data-i18n="footer_tiez">Inspired by Tiez</a>
@@ -1109,7 +1104,7 @@
           stat_focus_label: '免费开源，持续迭代',
           section_features_eyebrow: '核心功能',
           section_features_title: '你需要的，都在这里。',
-          section_features_desc: 'WinPaste 去除了所有冗余，每一项功能都经过日常使用的反复打磨。',
+          section_features_desc: '用空叶剪切板找回复制过的内容，置顶常用记录，按顺序逐条粘贴。',
           feat_focus_title: '极致轻快',
           feat_focus_desc: '基于 Rust 构建，内存占用不足 10 MB。冷启动即开即用，输入管线永不阻塞，流畅如一。',
           feat_lightweight_title: '轻量模式',
@@ -1141,7 +1136,7 @@
           section_how_title: '三步，零摩擦。',
           step_copy_tag: '复制',
           step_copy_title: '随时复制，静默记录',
-          step_copy_desc: 'WinPaste 在后台静默记录每次剪贴板变化。文本、图片、文件、代码——全部存入历史，并自动标记来源应用。',
+          step_copy_desc: '空叶剪切板在后台记录复制的文本、图片、文件和代码，并标注来源应用。',
           step_invoke_tag: '呼出',
           step_invoke_title: '按下快捷键',
           step_invoke_desc: '按下 Win+V（或自定义快捷键），面板精准跟随当前光标位置弹出——即使在 Chrome、VS Code 或 Excel 中也不例外。即呼即用，行云流水。',
@@ -1151,15 +1146,15 @@
           spotlight_title_before: 'Rust 内核，',
           spotlight_title_accent: '天生可靠。',
           spotlight_title_after: '',
-          spotlight_p1: 'WinPaste 采用 Rust 构建核心引擎——内存安全、无 GC 停顿。底层 WH_KEYBOARD_LL 键盘钩子配合 WS_EX_NOACTIVATE 窗口样式，所有回调即发即忘，繁重任务移交异步 Tokio Worker 处理，输入管线永不阻塞。',
+          spotlight_p1: '空叶剪切板使用 Rust 构建核心引擎。键盘钩子负责响应快捷键，Tokio 异步处理后台任务。',
           spotlight_p2: '核心采用单一事实源 (SSOT) 状态机架构，彻底消除剪贴板管理器常见的竞态问题——再也不会出现修饰键卡死、关闭面板后键盘偶发失灵的情况。',
           spotlight_stat_num: '<10',
           spotlight_stat_label: 'MB 内存占用',
           download_title: '准备好升级你的剪贴板了吗？',
           download_desc: '完全免费，开源，支持 Windows 10 和 11。无需注册，无遥测。',
           download_btn: '下载 Windows 版本',
-          download_info: '版本 v{{VERSION}} · Windows 10/11 · x64 · ~4 MB',
-          footer_copy: 'WinPaste; 2025 · GNU 协议开源',
+          download_info: '版本 v{{VERSION}} · Windows 10/11 · x64',
+          footer_copy: '空叶剪切板 · 原作 © 2026 LongDz · GNU GPL v3+',
           footer_github: 'GitHub',
           footer_releases: '更新日志',
           footer_tiez: '灵感来源于 Tiez'
@@ -1182,11 +1177,11 @@
           stat_focus_label: 'Free & open source',
           section_features_eyebrow: 'Features',
           section_features_title: "Everything you need, nothing you don't.",
-          section_features_desc: 'WinPaste strips away the bloat. Every feature earns its place through daily use.',
+          section_features_desc: '空叶剪切板 lets you find earlier copies, pin frequently used items and paste them in order.',
           feat_focus_title: 'Lightweight & fast',
           feat_focus_desc: 'Built with Rust. Under 10 MB memory footprint. Instant cold start, zero input lag — always responsive, never bloated.',
           feat_lightweight_title: 'Lightweight Mode',
-          feat_lightweight_desc: 'Toggle record-only mode from the tray: the main window and WebView are released while WinPaste keeps capturing in the background with zero windows. Restore the panel whenever you need it.',
+          feat_lightweight_desc: 'Switch to record-only mode from the tray. 空叶剪切板 closes the main window and WebView while it keeps recording in the background.',
           feat_search_title: 'Instant search',
           feat_search_desc: 'Hit Ctrl+F or / to focus the search bar. Filter by content, type, or tags. Results update as you type — no delay.',
           feat_cursor_title: 'Smart cursor tracking',
@@ -1214,7 +1209,7 @@
           section_how_title: 'Three steps, zero friction.',
           step_copy_tag: 'Copy',
           step_copy_title: 'Copy anything, anywhere',
-          step_copy_desc: 'WinPaste silently records every clipboard change in the background. Text, images, files, code — it all lands in your history with the source app tagged.',
+          step_copy_desc: '空叶剪切板 records copied text, images, files and code, along with the app each item came from.',
           step_invoke_tag: 'Invoke',
           step_invoke_title: 'Press the shortcut',
           step_invoke_desc: 'Hit Win+V (or your custom hotkey). The panel appears right at your cursor — even inside Chrome, VS Code, or Excel. Instant and seamless.',
@@ -1224,32 +1219,32 @@
           spotlight_title_before: 'Rust-powered.',
           spotlight_title_accent: 'Reliable by design.',
           spotlight_title_after: '',
-          spotlight_p1: "WinPaste's core engine is built in Rust — memory-safe, no GC pauses. A low-level WH_KEYBOARD_LL hook combined with WS_EX_NOACTIVATE window styling runs fire-and-forget; heavy lifting is dispatched to async Tokio workers so the input pipeline never stalls.",
+          spotlight_p1: '空叶剪切板 uses Rust for its core engine. A low-level keyboard hook handles shortcuts while Tokio workers process background tasks.',
           spotlight_p2: 'A Single Source of Truth (SSOT) state machine eliminates the race conditions that plague clipboard managers — no more stuck modifier keys, no more random keyboard failures.',
           spotlight_stat_num: '<10',
           spotlight_stat_label: 'MB footprint',
           download_title: 'Ready to upgrade your clipboard?',
           download_desc: 'Free, open source, Windows 10 and 11. No sign-up, no telemetry.',
           download_btn: 'Download for Windows',
-          download_info: 'Version v{{VERSION}} &middot; Windows 10/11 &middot; x64 &middot; ~4 MB',
-          footer_copy: 'WinPaste; 2025 &middot; GNU Licensed',
+          download_info: 'Version v{{VERSION}} · Windows 10/11 · x64',
+          footer_copy: '空叶剪切板 · Original work © 2026 LongDz · GNU GPL v3+',
           footer_github: 'GitHub',
           footer_releases: 'Releases',
           footer_tiez: 'Inspired by Tiez'
         }
       };
 
-      var VERSION = '1.9.1'; // fallback; replaced by CI
+      var VERSION = '1.10.0'; // local preview fallback
       var langToggle = document.getElementById('langToggle');
 
       // ── Detect language ──
-      var saved = localStorage.getItem('winpaste-lang');
+      var saved = localStorage.getItem('kongye-clipboard-lang');
       var browserLang = (navigator.language || '').slice(0, 2);
       var currentLang = saved || (browserLang === 'zh' ? 'zh' : 'en');
 
       function setLang(lang) {
         currentLang = lang;
-        localStorage.setItem('winpaste-lang', lang);
+        localStorage.setItem('kongye-clipboard-lang', lang);
         langToggle.textContent = lang === 'zh' ? '中' : 'EN';
         langToggle.setAttribute('aria-label', lang === 'zh' ? 'Switch to English' : '切换到中文');
         document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
@@ -1274,10 +1269,10 @@
         });
         // Update page title
         if (lang === 'zh') {
-          document.title = 'WinPaste — 轻量高效的 Windows 剪贴板工具';
+          document.title = '空叶剪切板 — 轻量高效的 Windows 剪贴板工具';
           document.querySelector('meta[name="description"]').setAttribute('content', '一款快速、轻量的 Windows 剪贴板增强工具。键盘驱动、光标感知、多格式捕获。基于 Rust 和 Tauri 构建。');
         } else {
-          document.title = 'WinPaste — Smarter clipboard for Windows';
+          document.title = '空叶剪切板 — Smarter clipboard for Windows';
           document.querySelector('meta[name="description"]').setAttribute('content', 'A fast, lightweight Windows clipboard manager. Keyboard-driven, cursor-aware, multi-format capture. Built with Rust and Tauri.');
         }
       }

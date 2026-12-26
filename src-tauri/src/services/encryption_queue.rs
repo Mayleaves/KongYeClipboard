@@ -61,6 +61,9 @@ fn worker(app_handle: AppHandle, rx: Receiver<EncryptionJob>) {
             }
 
             drop(conn);
+            if matches!(job.action, EncryptionAction::Decrypt) {
+                crate::services::image_ocr::enqueue(&app_handle, job.id);
+            }
             thread::sleep(Duration::from_millis(30));
         }
     }

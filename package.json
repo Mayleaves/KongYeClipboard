@@ -1,7 +1,7 @@
 {
-  "name": "winpaste",
+  "name": "kongye-clipboard",
   "private": true,
-  "version": "1.9.3",
+  "version": "1.10.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,8 +11,8 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "npm run build:all",
-    "build:installer": "tauri build",
-    "build:portable": "tauri build --no-bundle --features portable && powershell -NoProfile -Command \"$ErrorActionPreference='Stop'; $out='artifacts/portable'; New-Item -ItemType Directory -Force -Path $out | Out-Null; Get-ChildItem 'src-tauri/target/release' -Filter *.exe | Copy-Item -Destination $out -Force; Compress-Archive -Path (Join-Path $out '*') -DestinationPath (Join-Path $out 'winpaste-portable.zip') -Force\"",
+    "build:installer": "tauri build --no-bundle && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Installer",
+    "build:portable": "tauri build --no-bundle && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-windows.ps1",
     "build:all": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1"
   },
   "dependencies": {

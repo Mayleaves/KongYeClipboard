@@ -1,8 +1,9 @@
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import type { RefObject } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ChevronLeft,
+  ListOrdered,
   Pin,
   PinOff,
   Search,
@@ -12,16 +13,22 @@ import {
   X
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getTagColor } from "../../../shared/lib/utils";
 import { useHistoryStore } from "../../../shared/store/historyStore";
 import { useUIStore } from "../../../shared/store/uiStore";
+import { useSettingsStore } from "../../../shared/store/settingsStore";
+import TypeFilterBar from "./TypeFilterBar";
+import SequentialPasteBar from "./SequentialPasteBar";
 
 interface AppHeaderProps {
   t: (key: string) => string;
   searchInputRef: RefObject<HTMLInputElement | null>;
   allTags: string[];
   clearHistory: () => void;
+  onSequentialModeChange: (enabled: boolean) => void;
+  pushToast: (message: string) => void;
 }
 
 const AppHeader = ({
@@ -29,7 +36,11 @@ const AppHeader = ({
   searchInputRef,
   allTags,
   clearHistory,
+  onSequentialModeChange,
+  pushToast,
 }: AppHeaderProps) => {
+  const sequentialMode = useSettingsStore(state => state.sequentialMode);
+  const settingsLoaded = useSettingsStore(state => state.settingsLoaded);
   const {
     showSettings,
     setShowSettings,
@@ -49,29 +60,36 @@ const AppHeader = ({
     setShowTagFilter,
     searchIsFocused,
     setSearchIsFocused,
-    setEditingTagsId,
-    typeFilter,
-    setTypeFilter
+    setEditingTagsId
   } = useHistoryStore();
-
-  const getTypeName = (type: string) => {
-    switch (type) {
-      case "code": return t('type_code');
-      case "link":
-      case "url": return t('type_url');
-      case "file": return t('type_file');
-      case "image": return t('type_image');
-      case "video": return t('type_video');
-      case "rich_text": return t('type_rich_text');
-      default: return t('type_text') || 'Text';
-    }
-  };
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
     if (!(e.target as HTMLElement).closest('button, input, select, textarea')) {
       getCurrentWindow().startDragging().catch(console.error);
     }
   }, []);
+
+  useEffect(() => {
+    if (!sequentialMode) return;
+    // The target app normally has focus when a sequential paste fails.
+    // Keep the notice until the user reopens the clipboard.
+    let pending = false;
+    const showError = () => {
+      if (!pending) return;
+      pending = false;
+      pushToast(t("queue_paste_failed"));
+    };
+    const unlistenError = listen("paste-queue-error", async () => {
+      pending = true;
+      if (await getCurrentWindow().isVisible().catch(() => true)) showError();
+    });
+    const unlistenShown = listen("window-shown", showError);
+    return () => {
+      pending = false;
+      unlistenError.then(stop => stop());
+      unlistenShown.then(stop => stop());
+    };
+  }, [sequentialMode, pushToast, t]);
 
   return (
   <header onMouseDown={handleMouseDown}>
@@ -110,6 +128,16 @@ const AppHeader = ({
 
         {!showSettings && !showTagManager && (
           <>
+            <button
+              className={`btn-icon ${sequentialMode ? 'active' : ''}`}
+              title={t('sequential_paste_mode')}
+              aria-label={t('sequential_paste_mode')}
+              aria-pressed={sequentialMode}
+              disabled={!settingsLoaded}
+              onClick={() => onSequentialModeChange(!sequentialMode)}
+            >
+              <ListOrdered size={16} />
+            </button>
             <button className="btn-icon" title={t('clear_history')} onClick={clearHistory}>
               <Trash2 size={16} />
             </button>
@@ -130,6 +158,10 @@ const AppHeader = ({
         </button>
       </div>
     </div>
+
+    {sequentialMode && !showSettings && !showTagManager && (
+      <SequentialPasteBar t={t} pushToast={pushToast} />
+    )}
 
     {!showSettings && !showTagManager && (
       <AnimatePresence>
@@ -211,43 +243,7 @@ const AppHeader = ({
                   </motion.div>
                 )}
               </div>
-              <div
-                className="hide-scrollbar"
-                style={{
-                  display: 'flex',
-                  gap: '6px',
-                  padding: '8px 0 0 0',
-                  overflowX: 'auto',
-                  scrollbarWidth: 'none',
-                  msOverflowStyle: 'none'
-                }}
-                onWheel={(e) => {
-                  if (e.deltaY !== 0) {
-                    e.currentTarget.scrollLeft += e.deltaY;
-                  }
-                }}
-              >
-                {['text', 'image', 'file', 'url', 'code', 'video', 'rich_text'].map(t => (
-                  <button
-                    key={t}
-                    className={`btn-icon ${typeFilter === t ? 'active' : ''}`}
-                    onClick={() => setTypeFilter(typeFilter === t ? null : t)}
-                    style={{
-                      width: 'auto',
-                      padding: '4px 8px',
-                      fontSize: '11px',
-                      borderRadius: '4px',
-                      whiteSpace: 'nowrap',
-                      flexShrink: 0,
-                      opacity: typeFilter === t ? 1 : 0.7
-                    }}
-                    title={getTypeName(t)}
-                  >
-                    {getTypeName(t)}
-                  </button>
-                ))}
-              </div>
-
+              <TypeFilterBar t={t} />
             </div>
           </motion.div>
         )}

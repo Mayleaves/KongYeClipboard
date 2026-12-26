@@ -30,6 +30,10 @@ pub const MODBIT_WIN: i32 = 1 << 0;
 pub const MODBIT_SHIFT: i32 = 1 << 1;
 pub const MODBIT_CTRL: i32 = 1 << 2;
 pub const MODBIT_ALT: i32 = 1 << 3;
+// Injected modifier-up events from a paste must not hide a physical Alt
+// release while the user is holding Alt and tapping V.
+pub(crate) static PHYSICAL_ALT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 #[inline]
 fn modifier_bit(vk: u32) -> Option<i32> {
@@ -231,7 +235,7 @@ pub fn start_input_worker(app_handle: AppHandle, mut rx: tokio::sync::mpsc::Unbo
                                     true
                                 };
 
-                                if is_enabled {
+                                if is_enabled && !crate::app::commands::hotkey_cmd::hotkeys_suppressed() {
                                     let digit = if is_top_digit { vk_code - 0x30 } else { vk_code - 0x60 };
                                     let index = if digit == 0 { 9 } else { digit - 1 };
                                     
@@ -391,6 +395,14 @@ pub fn start_input_worker(app_handle: AppHandle, mut rx: tokio::sync::mpsc::Unbo
                                                             pt.y < rect.top - margin || pt.y > rect.bottom + margin;
 
                                             if is_outside {
+                                                // The preview is a separate, non-activating window.
+                                                let in_preview = app_handle.get_webview_window("compact-preview")
+                                                    .and_then(|preview| preview.hwnd().ok())
+                                                    .filter(|h| WindowExt::is_window_visible(HWND(h.0)))
+                                                    .and_then(|h| WindowExt::get_window_rect(HWND(h.0)))
+                                                    .is_some_and(|r| pt.x >= r.left && pt.x < r.right
+                                                        && pt.y >= r.top && pt.y < r.bottom);
+                                                if in_preview { continue; }
                                                 NAVIGATION_MODE_ACTIVE.store(false, Ordering::SeqCst);
                                                 if WINDOW_PINNED.load(Ordering::Relaxed) {
                                                     // In pinned mode, don't hide, but we can release focus
@@ -442,6 +454,14 @@ pub unsafe extern "system" fn keyboard_proc(n_code: i32, w_param: WPARAM, l_para
         }
 
         let vk = kbd_struct.vkCode;
+        if matches!(vk, 0x12 | 0xA4 | 0xA5) && kbd_struct.flags.0 & 0x10 == 0 {
+            PHYSICAL_ALT.store(is_down, Ordering::Relaxed);
+        }
+
+        // Let Windows cancel a native drag before the navigation worker handles Esc.
+        if vk == 0x1B && crate::services::clipboard_drag::is_dragging() {
+            return CallNextHookEx(None, n_code, w_param, l_param);
+        }
 
         // 用事件流维护修饰键状态,而不是在判定处查实时键态:
         // 钩子回调可能因为排队而延迟,届时 GetAsyncKeyState 已经反映不出按键发生时刻的状态。
@@ -571,6 +591,13 @@ pub unsafe extern "system" fn mouse_proc(n_code: i32, w_param: WPARAM, l_param: 
         let mouse_struct = *(l_param.0 as *const MSLLHOOKSTRUCT);
         // 鼠标移动也会持续刷新,作为钩子存活的最强信号
         HOOK_LAST_EVENT_TICK.store(GetTickCount(), Ordering::Relaxed);
+
+        // Skip both the worker event and the hook's suppression of middle click.
+        if msg == WM_MBUTTONDOWN && !IS_RECORDING.load(Ordering::SeqCst)
+            && crate::app::commands::hotkey_cmd::hotkeys_suppressed()
+        {
+            return CallNextHookEx(None, n_code, w_param, l_param);
+        }
 
         if let Some(sender) = INPUT_SENDER.get() {
             let _ = sender.send(InputEvent::Mouse {

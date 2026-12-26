@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 
 interface UIState {
+  ocrEntryId: number | null;
+  setOcrEntryId: (id: number | null) => void;
   showSettings: boolean;
   showTagManager: boolean;
   tagManagerEnabled: boolean;
@@ -35,6 +37,8 @@ interface UIState {
 }
 
 export const useUIStore = create<UIState>((set) => ({
+  ocrEntryId: null,
+  setOcrEntryId: (ocrEntryId) => set({ ocrEntryId }),
   showSettings: false,
   showTagManager: false,
   tagManagerEnabled: true,
@@ -71,5 +75,5 @@ export const useUIStore = create<UIState>((set) => ({
   setIsRecordingSequential: (isRecordingSequential) => set({ isRecordingSequential }),
   setIsRecordingRich: (isRecordingRich) => set({ isRecordingRich }),
   setIsRecordingSearch: (isRecordingSearch) => set({ isRecordingSearch }),
-  bumpWindowShowTick: () => set((state) => ({ windowShowTick: state.windowShowTick + 1 })),
+  bumpWindowShowTick: () => set((state) => ({ windowShowTick: state.windowShowTick + 1, ocrEntryId: null })),
 }));

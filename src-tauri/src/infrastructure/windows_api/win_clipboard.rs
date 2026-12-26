@@ -315,7 +315,49 @@ pub unsafe fn get_clipboard_image() -> Option<ImageData> {
 
 #[cfg(test)]
 mod tests {
-    use super::detect_appended_bitfields_masks;
+    use super::{
+        detect_appended_bitfields_masks, replaceable_format, same_clipboard_text, should_replace_text,
+        CF_UNICODETEXT, CF_HDROP, CF_DIB, CF_DIBV5,
+    };
+
+    #[test]
+    fn rewrite_rejects_newer_copies_invalid_text_and_newline_only_differences() {
+        let original = "https://example.org/?utm_source=app";
+        let clean = "https://example.org/";
+        assert!(should_replace_text(42, 42, original, clean));
+        assert!(!should_replace_text(42, 43, original, clean));
+        assert!(!should_replace_text(0, 0, original, clean));
+        assert!(!should_replace_text(42, 42, original, original));
+        assert!(!should_replace_text(42, 42, "前\r\n后", "前\n后"));
+        assert!(!should_replace_text(42, 42, original, "a\0b"));
+        assert!(!should_replace_text(42, 42, original, ""));
+    }
+
+    #[test]
+    fn rewrite_checks_complete_terminated_text_with_windows_line_endings() {
+        let wide: Vec<u16> = "中文📄\r\n正文\0".encode_utf16().collect();
+        assert!(same_clipboard_text(&wide, "中文📄\n正文"));
+        assert!(!same_clipboard_text(&wide, "中文📄"));
+        assert!(!same_clipboard_text(&wide, "中文📄\n正文 "));
+        assert!(!same_clipboard_text(&wide[..wide.len() - 1], "中文📄\n正文"));
+        assert!(!same_clipboard_text(&[0xd800, 0], "�"));
+    }
+
+    #[test]
+    fn rewrite_accepts_text_metadata_but_preserves_media_and_privacy_formats() {
+        assert!(replaceable_format(CF_UNICODETEXT, ""));
+        for name in ["HTML Format", "Rich Text Format", "UniformResourceLocatorW", "DataObject"] {
+            assert!(replaceable_format(0xc000, name), "{name}");
+        }
+        for format in [CF_HDROP, CF_DIB, CF_DIBV5, 2, 14] {
+            assert!(!replaceable_format(format, ""));
+        }
+        for name in ["PNG", "image/jpeg", "FileContents", "FileGroupDescriptorW",
+                     "ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory",
+                     "CanUploadToCloudClipboard", "Clipboard Viewer Ignore", "unknown"] {
+            assert!(!replaceable_format(0xc001, name), "{name}");
+        }
+    }
 
     #[test]
     fn detects_extra_32bit_masks_after_extended_header() {
@@ -569,6 +611,143 @@ pub unsafe fn set_clipboard_files(paths: Vec<String>) -> Result<(), String> {
 
 pub fn get_clipboard_sequence_number() -> u32 {
     unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+}
+
+// EmptyClipboard removes every format. Only replace known text formats
+// and their usual OLE/browser metadata. In particular, leave file drops,
+// images, privacy flags and unfamiliar application payloads intact.
+fn replaceable_format(id: u32, name: &str) -> bool {
+    match id {
+        CF_TEXT | CF_OEMTEXT | CF_UNICODETEXT | CF_LOCALE | 0x81 => true,
+        0xc000..=0xffff => matches!(name.to_ascii_lowercase().as_str(),
+            "html format" | "rich text format" | "rich text format without objects"
+            | "text/plain" | "text/plain;charset=utf-8" | "text/html" | "text/rtf" | "utf8_string"
+            | "uniformresourcelocator" | "uniformresourcelocatorw"
+            | "text/x-moz-url" | "text/x-moz-url-data" | "text/x-moz-url-desc"
+            | "text/_moz_htmlcontext" | "text/_moz_htmlinfo"
+            | "dataobject" | "ole private data" | "chromium web custom mime data format"),
+        _ => false,
+    }
+}
+
+unsafe fn only_text_formats() -> bool {
+    use windows::Win32::{
+        Foundation::{GetLastError, SetLastError, ERROR_SUCCESS},
+        System::DataExchange::{EnumClipboardFormats, GetClipboardFormatNameW},
+    };
+    let mut id = 0;
+    let mut buffer = [0u16; 256];
+    loop {
+        SetLastError(ERROR_SUCCESS);
+        id = EnumClipboardFormats(id);
+        if id == 0 {
+            return GetLastError() == ERROR_SUCCESS;
+        }
+        let name = if id >= 0xc000 {
+            let count = GetClipboardFormatNameW(id, &mut buffer);
+            if count <= 0 { return false; }
+            String::from_utf16_lossy(&buffer[..count as usize])
+        } else {
+            String::new()
+        };
+        if !replaceable_format(id, &name) { return false; }
+    }
+}
+
+fn should_replace_text(expected: u32, actual: u32, original: &str, replacement: &str) -> bool {
+    expected != 0 && expected == actual && !original.is_empty() && !replacement.is_empty()
+        && !original.contains('\0') && !replacement.contains('\0')
+        && original.replace("\r\n", "\n") != replacement.replace("\r\n", "\n")
+}
+
+fn same_clipboard_text(current: &[u16], original: &str) -> bool {
+    let Some(end) = current.iter().position(|c| *c == 0) else { return false };
+    String::from_utf16(&current[..end]).is_ok_and(|s|
+        s == original || s.replace("\r\n", "\n") == original.replace("\r\n", "\n"))
+}
+
+unsafe fn has_original_text(original: &str) -> bool {
+    let Ok(data) = GetClipboardData(CF_UNICODETEXT) else { return false };
+    let memory = HGLOBAL(data.0);
+    // Bound the read even if the clipboard contains a much larger string.
+    let max_len = original.len().saturating_mul(2).saturating_add(1);
+    let len = (GlobalSize(memory) / 2).min(max_len);
+    if len == 0 { return false; }
+    let ptr = GlobalLock(memory).cast::<u16>();
+    if ptr.is_null() { return false; }
+    let matches = same_clipboard_text(std::slice::from_raw_parts(ptr, len), original);
+    let _ = GlobalUnlock(memory);
+    matches
+}
+
+// Transfer ownership to Windows only after SetClipboardData succeeds.
+struct TextBlock(HGLOBAL);
+impl Drop for TextBlock {
+    fn drop(&mut self) {
+        unsafe { let _ = windows::Win32::Foundation::GlobalFree(Some(self.0)); }
+    }
+}
+
+impl TextBlock {
+    unsafe fn new(text: &str) -> Option<Self> {
+        let wide: Vec<u16> = text.replace("\r\n", "\n").replace('\n', "\r\n")
+            .encode_utf16().chain(std::iter::once(0)).collect();
+        let block = Self(GlobalAlloc(GHND, wide.len().checked_mul(2)?).ok()?);
+        let dest = GlobalLock(block.0).cast::<u16>();
+        if dest.is_null() { return None; }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), dest, wide.len());
+        let _ = GlobalUnlock(block.0);
+        Some(block)
+    }
+
+    unsafe fn publish(self) -> Option<()> {
+        let memory = self.0;
+        SetClipboardData(CF_UNICODETEXT, Some(windows::Win32::Foundation::HANDLE(memory.0))).ok()?;
+        std::mem::forget(self);
+        Some(())
+    }
+}
+
+/// Returns the exact sequence written and whether the replacement succeeded.
+/// A recovery of the original text is also our own write and must not requeue.
+pub(crate) unsafe fn replace_copied_text(
+    owner: windows::Win32::Foundation::HWND,
+    expected_seq: u32,
+    original: &str,
+    replacement: &str,
+) -> Option<(u32, bool)> {
+    use windows::Win32::System::DataExchange::GetClipboardOwner;
+    if owner.0.is_null()
+        || !should_replace_text(expected_seq, get_clipboard_sequence_number(), original, replacement)
+    {
+        return None;
+    }
+    // Prepare both blocks before taking the clipboard. A failed allocation
+    // or a concurrent copy must leave the existing contents untouched.
+    let cleaned = TextBlock::new(replacement)?;
+    let backup = TextBlock::new(original)?;
+    OpenClipboard(Some(owner)).ok()?;
+    let result = (|| {
+        if get_clipboard_sequence_number() != expected_seq || !only_text_formats()
+            || !has_original_text(original) || get_clipboard_sequence_number() != expected_seq
+        {
+            return None;
+        }
+        EmptyClipboard().ok()?;
+        if cleaned.publish().is_some() {
+            Some(true)
+        } else {
+            backup.publish().map(|_| false)
+        }
+    })();
+    let _ = CloseClipboard();
+    let replaced = result?;
+    let seq = get_clipboard_sequence_number();
+    // A different process could already own the clipboard after Close.
+    if seq == 0 || seq == expected_seq || GetClipboardOwner().ok()? != owner {
+        return None;
+    }
+    Some((seq, replaced))
 }
 
 /// 快速判断剪贴板当前是否携带图片类格式（不做数据拷贝）。
@@ -850,7 +1029,7 @@ pub unsafe fn set_clipboard_image_with_formats(
     // For GIF, create temp file first (before opening clipboard)
     let gif_temp_path: Option<String> = if let Some(gif_bytes) = gif_data {
         let temp_dir = std::env::temp_dir();
-        let filename = format!("winpaste_GIF_{}.gif", std::time::SystemTime::now()
+        let filename = format!("{}_GIF_{}.gif", crate::APP_DISPLAY_NAME, std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis());

@@ -444,6 +444,9 @@ pub fn hide_main_window_or_destroy(app: &AppHandle, restore_focus: bool) {
 /// Core lightweight-mode toggle shared by the tray handler and the Tauri command.
 pub fn apply_lightweight_mode(app: &AppHandle, enabled: bool) -> Result<(), String> {
     app.state::<SettingsState>().lightweight_mode.store(enabled, Ordering::Relaxed);
+    if let Err(error) = crate::app::commands::hotkey_cmd::sync_sequential_hotkey(app) {
+        crate::error!("Failed to refresh the sequential shortcut: {error}");
+    }
     if let Some(db) = app.try_state::<DbState>() {
         let _ = db.settings_repo.set("app.lightweight_mode", &enabled.to_string());
     }
@@ -922,8 +925,8 @@ pub fn activate_window_focus(app_handle: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn hide_window_cmd(app_handle: AppHandle) -> Result<(), String> {
-    hide_main_window_or_destroy(&app_handle, true);
+pub fn hide_window_cmd(app_handle: AppHandle, restore_focus: Option<bool>) -> Result<(), String> {
+    hide_main_window_or_destroy(&app_handle, restore_focus.unwrap_or(true));
     Ok(())
 }
 

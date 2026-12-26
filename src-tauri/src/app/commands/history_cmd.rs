@@ -1,4 +1,4 @@
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 use crate::app_state::{SessionHistory, AppDataDir};
 use crate::database::DbState;
 use crate::infrastructure::repository::clipboard_repo::ClipboardRepository;
@@ -131,6 +131,23 @@ fn ensure_thumbnail_workers() {
 fn thumbnail_worker_loop(app: tauri::AppHandle) {
     loop {
         let Some((entry_id, content)) = dequeue_thumbnail() else { break };
+        // Search returns only ids for embedded images. Resolve one at a time
+        // rather than materializing up to 200 full screenshots per keystroke.
+        let content = if content.is_empty() && entry_id < 0 {
+            let session = app.state::<SessionHistory>();
+            let entries = session.0.lock().unwrap();
+            let Some(entry) = entries.iter().find(|item| item.id == entry_id
+                && item.content_type == "image" && starts_with_ci(&item.content, "data:image/"))
+            else { continue };
+            entry.content.clone()
+        } else if content.is_empty() {
+            let db = app.state::<DbState>();
+            let Ok(Some((data, kind))) = db.repo.get_entry_content_full(entry_id) else { continue };
+            if kind != "image" || !starts_with_ci(&data, "data:image/") { continue; }
+            data
+        } else {
+            content
+        };
         if let Some(thumb) = crate::services::clipboard::build_image_thumbnail_data_url(&content, 160) {
             let thumb = store_cached_thumbnail(entry_id, thumb);
             let _ = app.emit("clipboard-thumbnail", (entry_id, thumb));
@@ -174,7 +191,7 @@ fn push_thumbnail_job(q: &mut ThumbQueue, entry_id: i64, content: String, max_by
     q.bytes += content.len();
     q.items.push_back((entry_id, content));
 
-    while q.bytes > max_bytes {
+    while q.bytes > max_bytes || q.items.len() > 512 {
         match q.items.pop_front() {
             Some((id, payload)) => {
                 q.ids.remove(&id);
@@ -199,6 +216,28 @@ fn enqueue_thumbnail(entry_id: i64, content: String) {
     ensure_thumbnail_workers();
 }
 
+// Mirror the database search projection for temporary screenshots, so a
+// common OCR term doesn't clone every matched bitmap under the session lock.
+fn session_list_entry(item: &ClipboardEntry) -> ClipboardEntry {
+    if item.content_type != "image" || item.is_external || item.id == 0
+        || !starts_with_ci(&item.content, "data:image/") || starts_with_ci(&item.content, "data:image/svg")
+    {
+        return item.clone();
+    }
+    ClipboardEntry {
+        content: String::new(),
+        id: item.id,
+        content_type: item.content_type.clone(),
+        source_app: item.source_app.clone(),
+        source_app_path: item.source_app_path.clone(),
+        source_file_path: item.source_file_path.clone(),
+        html_content: item.html_content.clone(),
+        preview: item.preview.clone(),
+        tags: item.tags.clone(),
+        ..*item
+    }
+}
+
 /// Trim an entry for list display.
 ///
 /// `data:` image payloads are multi-MB base64 — shipping a full default page
@@ -210,7 +249,8 @@ fn enqueue_thumbnail(entry_id: i64, content: String) {
 /// SVG data URLs are tiny and kept as-is (no decoder for them anyway).
 fn list_ready_entry(mut entry: ClipboardEntry) -> ClipboardEntry {
     if entry.content_type == "image"
-        && starts_with_ci(&entry.content, "data:")
+        && (starts_with_ci(&entry.content, "data:")
+            || (entry.content.is_empty() && !entry.is_external && entry.id != 0))
         && !starts_with_ci(&entry.content, "data:image/svg")
     {
         if !entry.preview.starts_with("data:") {
@@ -255,7 +295,7 @@ pub async fn get_clipboard_history(
             }
             // Avoid duplicates: if item is already in DB, it will have id > 0
             if !history.iter().any(|h| h.id == item.id && item.id != 0) {
-                history.push(item.clone());
+                history.push(session_list_entry(item));
             }
         }
     }
@@ -303,37 +343,44 @@ pub async fn get_clipboard_history(
 
 // async: a LIKE '%..%' search is a full table scan. As a non-async command it
 // ran on the main thread and froze the whole app (tray included) on large DBs.
-// Matching semantics live in ClipboardEntry::searchable_text(): base64 `data:`
-// images never match, local file origins (source_file_path) do, and oversized
-// content is capped so a keystroke never lowercases/copies hundreds of MB.
+// Match OCR text separately from the original image. Base64 data never
+// participates in substring search, nor is OCR text included in list payloads.
 #[tauri::command]
 pub async fn search_clipboard_history(
     state: State<'_, DbState>,
     session: State<'_, SessionHistory>,
     search_term: String,
     limit: i32,
+    content_type: Option<String>,
+    include_ocr: Option<bool>,
 ) -> AppResult<Vec<ClipboardEntry>> {
     // New keystroke supersedes any in-flight search: older ones bail out at
     // the next batch boundary instead of piling up on the search connection
     // mutex. Search now runs on its own read-only connection, so it no longer
     // competes with paste/bookkeeping work on the write connection.
     crate::infrastructure::repository::clipboard_repo::bump_search_generation();
-    let mut history = state.search_repo.search(&search_term, limit)?;
+    let include_ocr = include_ocr.unwrap_or(true);
+    let mut history = state.search_repo.search_filtered(&search_term, limit, content_type.as_deref(), include_ocr)?;
 
-    let term = search_term.to_lowercase();
+    let term = search_term.trim().to_lowercase();
+    if term.is_empty() || limit <= 0 { return Ok(Vec::new()); }
+    let key = if include_ocr { crate::services::image_ocr::search_key(&term) } else { String::new() };
     let session_items = session.inner().0.lock().unwrap();
     for item in session_items.iter().rev() {
-        let matches = item.searchable_text().to_lowercase().contains(&term) ||
+        if content_type.as_deref().is_some_and(|kind| kind != item.content_type) { continue; }
+        let matches = session.matches_ocr(item, &key) ||
+                      item.searchable_text().to_lowercase().contains(&term) ||
                       item.source_app.to_lowercase().contains(&term) ||
                       item.tags.iter().any(|t| t.to_lowercase().contains(&term));
         
         if matches {
             if !history.iter().any(|h| h.id == item.id && item.id != 0) {
-                history.push(item.clone());
+                history.push(session_list_entry(item));
             }
         }
     }
 
+    drop(session_items);
     history.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then_with(|| b.id.cmp(&a.id)));
     if history.len() > limit as usize {
         history.truncate(limit as usize);
@@ -367,6 +414,7 @@ pub async fn search_clipboard_history(
 
 #[tauri::command]
 pub fn delete_clipboard_entry(
+    app: tauri::AppHandle,
     state: State<'_, DbState>,
     session: State<'_, SessionHistory>,
     app_data: State<'_, AppDataDir>,
@@ -375,6 +423,7 @@ pub fn delete_clipboard_entry(
     {
         let mut session_items = session.inner().0.lock().unwrap();
         session_items.retain(|item| item.id != id);
+        session.forget_ocr(id);
     }
     // SQLite rowids are reused after delete; drop the stale preview so a new
     // entry that takes over this id never shows the old image.
@@ -384,22 +433,31 @@ pub fn delete_clipboard_entry(
         let data_dir = app_data.0.lock().unwrap();
         state.repo.delete(id, Some(&data_dir))?;
     }
+    crate::services::paste_queue::remove(&app, id);
     Ok(())
 }
 
 #[tauri::command]
 pub fn clear_clipboard_history(
+    app: tauri::AppHandle,
     state: State<'_, DbState>,
     session: State<'_, SessionHistory>,
     app_data: State<'_, AppDataDir>
 ) -> AppResult<()> {
     {
         let mut session_items = session.inner().0.lock().unwrap();
-        session_items.retain(|item| item.is_pinned || !item.tags.is_empty());
+        session_items.retain(|item| {
+            let keep = item.is_pinned || !item.tags.is_empty();
+            if !keep { session.forget_ocr(item.id); }
+            keep
+        });
     }
     clear_hover_preview_cache();
     let data_dir = app_data.0.lock().unwrap();
-    state.repo.clear(Some(&data_dir)).map_err(AppError::from)
+    state.repo.clear(Some(&data_dir)).map_err(AppError::from)?;
+    drop(data_dir);
+    crate::services::paste_queue::prune(&app);
+    Ok(())
 }
 
 /// 判断外部条目（文件/视频/图片路径）的源文件是否已丢失。
@@ -435,6 +493,7 @@ fn external_path_exists(raw: &str) -> bool {
 
 #[tauri::command]
 pub fn clear_invalid_file_entries(
+    app: tauri::AppHandle,
     state: State<'_, DbState>,
     session: State<'_, SessionHistory>,
     app_data: State<'_, AppDataDir>,
@@ -479,6 +538,8 @@ pub fn clear_invalid_file_entries(
         }
     }
 
+    drop(conn);
+    if removed > 0 { crate::services::paste_queue::prune(&app); }
     Ok(removed)
 }
 
@@ -511,7 +572,7 @@ pub fn get_all_tags_info(state: State<'_, DbState>) -> AppResult<std::collection
 }
 
 #[tauri::command]
-pub fn rename_tag_globally(state: State<'_, DbState>, session: State<'_, SessionHistory>, old_name: String, new_name: String) -> AppResult<()> {
+pub fn rename_tag_globally(app: tauri::AppHandle, state: State<'_, DbState>, session: State<'_, SessionHistory>, old_name: String, new_name: String) -> AppResult<()> {
     {
         let mut session_items = session.inner().0.lock().unwrap();
         for item in session_items.iter_mut() {
@@ -522,14 +583,20 @@ pub fn rename_tag_globally(state: State<'_, DbState>, session: State<'_, Session
             }
             item.tags.sort();
             item.tags.dedup();
+            if crate::services::image_ocr::is_private(&item.tags) { session.forget_ocr(item.id); }
         }
     }
     
-    state.tag_repo.rename(&old_name, &new_name).map_err(AppError::from)
+    state.tag_repo.rename(&old_name, &new_name).map_err(AppError::from)?;
+    if crate::services::image_ocr::is_private(std::slice::from_ref(&old_name)) {
+        crate::services::image_ocr::refresh_index(&app);
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub fn delete_tag_from_all(
+    app: tauri::AppHandle,
     state: State<'_, DbState>,
     session: State<'_, SessionHistory>,
     app_data: State<'_, AppDataDir>,
@@ -537,11 +604,18 @@ pub fn delete_tag_from_all(
 ) -> AppResult<()> {
     {
         let mut session_items = session.inner().0.lock().unwrap();
-        session_items.retain(|item| !item.tags.contains(&tag_name));
+        session_items.retain(|item| {
+            let keep = !item.tags.contains(&tag_name);
+            if !keep { session.forget_ocr(item.id); }
+            keep
+        });
     }
     
     let data_dir = app_data.0.lock().unwrap();
-    state.tag_repo.delete_globally(&tag_name, Some(&data_dir)).map_err(AppError::from)
+    state.tag_repo.delete_globally(&tag_name, Some(&data_dir)).map_err(AppError::from)?;
+    drop(data_dir);
+    crate::services::paste_queue::prune(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -727,6 +801,24 @@ mod tests {
         let out = list_ready_entry(image_entry(1, data_url));
         assert_eq!(out.content, "");
         assert_eq!(out.preview, thumb);
+    }
+
+    #[test]
+    fn temporary_ocr_only_matches_the_current_unmasked_entry() {
+        let session = SessionHistory::default();
+        let mut entry = image_entry(-1, png_data_url());
+        session.0.lock().unwrap().push_back(entry.clone());
+        assert!(session.store_ocr(-1, &entry.content, "收据012".into()));
+        assert!(session.matches_ocr(&entry, "收据"));
+        assert!(session_list_entry(&entry).content.is_empty());
+        assert!(entry.content.starts_with("data:image/"));
+        entry.tags.push("password".into());
+        assert!(!session.matches_ocr(&entry, "收据"));
+        entry.tags.clear();
+        session.0.lock().unwrap().clear();
+        session.forget_ocr(-1);
+        assert!(!session.matches_ocr(&entry, "收据"));
+        assert!(!session.store_ocr(-1, &entry.content, "收据012".into()));
     }
 
     #[test]

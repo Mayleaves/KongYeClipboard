@@ -74,7 +74,7 @@ const UpdateModal = ({ data, t, onClose, setUpdateStatus }: UpdateModalProps) =>
                                 // Start Download
                                 setUpdateStatus(t('downloading'));
                                 try {
-                                    await invoke("download_and_install_update", { url });
+                                    await invoke("download_and_install_update", { url, digest: data.digest });
                                     setUpdateStatus('');
                                 } catch (e: unknown) {
                                     console.error(e);

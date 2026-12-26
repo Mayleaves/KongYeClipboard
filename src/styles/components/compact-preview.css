@@ -182,3 +182,101 @@ body.light-mode .compact-preview-root .compact-popover-portal.compact-preview-wi
 .compact-preview-root .compact-popover-portal.compact-preview-window.light-mode .compact-preview-masked {
     color: #6a6a6a;
 }
+
+.compact-preview-root .compact-popover-portal.compact-preview-window .popover-meta {
+    flex: none;
+    margin-bottom: 10px;
+    height: 22px;
+    font-size: 12px;
+}
+
+.compact-preview-window .popover-meta .meta-row:first-child {
+    flex: none;
+    background: rgba(var(--accent-color-rgb), 0.1);
+    color: var(--accent-color);
+    padding: 4px 7px;
+    border-radius: 5px;
+}
+
+.compact-preview-window .popover-meta .meta-row:first-child span {
+    color: inherit;
+    opacity: 1;
+}
+
+.compact-preview-window .popover-meta .meta-row:last-child {
+    margin-left: auto;
+    flex: none;
+}
+
+.compact-preview-window .popover-meta .meta-dot {
+    display: none;
+}
+
+.compact-preview-root .compact-preview-window:not(.compact-preview-media) .popover-content {
+    font-size: max(14px, var(--clipboard-item-font-size, 14px));
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+.compact-preview-root .compact-popover-portal.compact-preview-image {
+    width: var(--image-card-width, 344px);
+}
+
+.compact-preview-root .compact-preview-image .popover-content img {
+    width: 100% !important;
+    height: var(--image-height, 100px) !important;
+    object-fit: contain;
+    background: var(--bg-element);
+}
+
+.preview-ocr {
+    box-sizing: border-box;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    height: 98px;
+    margin-top: 10px;
+    padding: 6px 10px 8px;
+    border: 1px solid var(--line-soft);
+    background: var(--bg-element);
+    border-radius: 7px;
+}
+
+.preview-ocr-heading {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    flex: none;
+    font-size: 12px;
+    color: var(--accent-color);
+    font-weight: 600;
+}
+
+.preview-ocr-heading .preview-dimensions {
+    color: var(--text-secondary);
+    margin-left: auto;
+    font-weight: 400;
+    font-size: 11px;
+}
+
+.preview-ocr-heading .btn-icon {
+    width: 24px;
+    height: 22px;
+    padding: 0;
+}
+
+.preview-ocr-body {
+    margin-top: 3px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+    font: 13px/19px var(--font-main);
+    color: var(--text-primary);
+}
+
+.preview-ocr-body > span {
+    color: var(--text-secondary);
+}

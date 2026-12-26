@@ -57,41 +57,111 @@ pub fn open_file_location(file_path: String) -> AppResult<()> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn toggle_autostart(enabled: bool) -> AppResult<()> {
-    use winreg::enums::*;
-    use winreg::RegKey;
-    
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let key = hkcu.open_subkey_with_flags("Software\\Microsoft\\Windows\\CurrentVersion\\Run", KEY_WRITE | KEY_READ)
-        .map_err(|e| AppError::Internal(e.to_string()))?;
-    let app_path = std::env::current_exe().map_err(|e| AppError::Internal(e.to_string()))?.to_string_lossy().to_string();
-    let cmd = format!("\"{}\" --minimized", app_path);
+// Windows treats registry value and task names case-insensitively. The
+// "WinPaste" alias also covers the original lowercase HKCU Run value.
+const OLD_NAMES: [&str; 2] = ["空叶剪贴板", "WinPaste"];
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const APPROVAL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
-    if enabled {
-        // 互斥：开启普通自启时尝试移除管理员自启任务（失败可忽略，
-        // 正常情况下 UI 会阻止两个自启同时开启）
-        let _ = remove_autostart_admin_task();
-        key.set_value("winpaste", &cmd).map_err(|e| AppError::Internal(e.to_string()))?;
+fn startup_command() -> std::io::Result<String> {
+    Ok(format!("\"{}\" --minimized", std::env::current_exe()?.display()))
+}
+
+// A surviving upstream installation in another directory is independent.
+// Never claim a registration merely because its name is a historical alias.
+fn legacy_target_is_ours(command: &str, current_exe: &std::path::Path, missing: impl Fn(&std::path::Path) -> bool) -> bool {
+    let command = command.trim().trim_end_matches(" --minimized").trim_matches('"');
+    let path = std::path::Path::new(command);
+    if !path.is_absolute() || command.as_bytes().get(1) != Some(&b':') || command.contains('\u{fffd}') {
+        return false;
+    }
+    let Some(filename) = path.file_name().and_then(|f| f.to_str()) else { return false };
+    let name = filename.to_ascii_lowercase();
+    if !name.ends_with(".exe") { return false; }
+    name == "空叶剪贴板.exe" || name.starts_with("空叶剪贴板_")
+        || name == "空叶剪切板.exe" || name.starts_with("空叶剪切板_")
+        || path.parent().zip(current_exe.parent()).is_some_and(|(a, b)|
+            a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy()))
+        || missing(path)
+}
+
+fn owns_legacy_command(command: &str) -> bool {
+    std::env::current_exe().is_ok_and(|exe|
+        legacy_target_is_ours(command, &exe, |path| matches!(path.try_exists(), Ok(false))))
+}
+
+fn legacy_run_entries(key: &winreg::RegKey) -> Vec<&'static str> {
+    OLD_NAMES.into_iter().filter(|name|
+        key.get_value::<String, _>(name).is_ok_and(|command| owns_legacy_command(&command))
+    ).collect()
+}
+
+fn optional<T>(value: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    match value {
+        Ok(value) => Ok(Some(value)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+// Migrate only actual registrations, not app.autostart's default setting.
+// Preserve Task Manager's disabled state when changing the Run value name.
+fn update_run(enabled: bool, migrate_only: bool) -> std::io::Result<()> {
+    use winreg::{enums::*, RegKey};
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let key = if enabled && !migrate_only {
+        hkcu.create_subkey(RUN_KEY)?.0
     } else {
-        let _ = key.delete_value("winpaste");
+        let Some(key) = optional(hkcu.open_subkey_with_flags(RUN_KEY, KEY_READ | KEY_WRITE))?
+            else { return Ok(()) };
+        key
+    };
+    let aliases = legacy_run_entries(&key);
+    let previous = aliases.first().copied();
+    if migrate_only && previous.is_none() { return Ok(()); }
+
+    let current = optional(key.get_raw_value(crate::APP_DISPLAY_NAME))?;
+    if enabled {
+        if let Some(old) = previous.filter(|_| current.is_none()) {
+            if let Some(approval) = optional(hkcu.open_subkey_with_flags(APPROVAL_KEY, KEY_READ | KEY_WRITE))? {
+                if let Some(value) = optional(approval.get_raw_value(old))? {
+                    approval.set_raw_value(crate::APP_DISPLAY_NAME, &value)?;
+                }
+            }
+        }
+        if !migrate_only || current.is_none() {
+            key.set_value(crate::APP_DISPLAY_NAME, &startup_command()?)?;
+        }
+    } else {
+        optional(key.delete_value(crate::APP_DISPLAY_NAME))?;
+    }
+    for old in aliases {
+        if let Err(err) = optional(key.delete_value(old)) {
+            if enabled && current.is_none() {
+                let _ = key.delete_value(crate::APP_DISPLAY_NAME);
+            }
+            return Err(err);
+        }
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn is_autostart_enabled() -> AppResult<bool> {
-    use winreg::enums::*;
-    use winreg::RegKey;
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let key = hkcu.open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run")
-        .map_err(|e| AppError::Internal(e.to_string()))?;
-    Ok(key.get_value::<String, _>("winpaste").is_ok() )
+pub fn toggle_autostart(enabled: bool) -> AppResult<()> {
+    if enabled && is_autostart_admin_enabled() {
+        return Err(AppError::Validation("请先关闭管理员开机自启动".into()));
+    }
+    update_run(enabled, false)?;
+    Ok(())
 }
 
-// ============ 管理员权限开机自启动（任务计划程序） ============
-
-const AUTOSTART_ADMIN_TASK_NAME: &str = "WinPaste";
+#[tauri::command]
+pub fn is_autostart_enabled() -> AppResult<bool> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let Some(key) = optional(RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN_KEY))?
+        else { return Ok(false) };
+    Ok(key.get_value::<String, _>(crate::APP_DISPLAY_NAME).is_ok() || !legacy_run_entries(&key).is_empty())
+}
 
 fn run_schtasks_silent(args: &[&str]) -> std::io::Result<std::process::Output> {
     use std::os::windows::process::CommandExt;
@@ -101,89 +171,129 @@ fn run_schtasks_silent(args: &[&str]) -> std::io::Result<std::process::Output> {
         .output()
 }
 
-pub fn autostart_admin_task_exists() -> bool {
-    match run_schtasks_silent(&["/Query", "/TN", AUTOSTART_ADMIN_TASK_NAME]) {
-        Ok(output) => output.status.success(),
-        Err(_) => false,
-    }
+fn task_exists(name: &str) -> bool {
+    let Ok(out) = run_schtasks_silent(&["/Query", "/TN", name, "/XML"]) else { return false };
+    if !out.status.success() { return false; }
+    if name == crate::APP_DISPLAY_NAME { return true; }
+    let xml = task_xml(&out.stdout);
+    let Some((_, command)) = xml.split_once("<command>") else { return false };
+    let Some((path, _)) = command.split_once("</command>") else { return false };
+    owns_legacy_command(&path.replace("&quot;", "\"").replace("&amp;", "&"))
 }
 
-fn remove_autostart_admin_task() -> std::io::Result<()> {
-    if !autostart_admin_task_exists() {
-        return Ok(());
-    }
-    run_schtasks_silent(&["/Delete", "/TN", AUTOSTART_ADMIN_TASK_NAME, "/F"]).map(|_| ())
-}
-
-/// 开启/关闭"以管理员权限开机自启动"（任务计划程序，登录时触发 + 最高权限）。
-/// 开启时需要管理员权限（创建 HIGHEST 任务需提权）；开启后每次开机静默提权启动，
-/// 不会再弹 UAC。
-#[tauri::command]
-pub fn set_autostart_admin(enabled: bool) -> AppResult<()> {
-    let exe_path = std::env::current_exe()
-        .map_err(|e| AppError::Internal(e.to_string()))?
-        .to_string_lossy()
-        .to_string();
-
-    if enabled {
-        // 互斥：关闭普通 HKCU Run 自启，避免开机双重启动
-        {
-            use winreg::enums::*;
-            use winreg::RegKey;
-            let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-            if let Ok(key) = hkcu.open_subkey_with_flags(
-                "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                KEY_WRITE | KEY_READ,
-            ) {
-                let _ = key.delete_value("winpaste");
-            }
-        }
-
-        let task_run = format!("\"{}\" --minimized", exe_path);
-        let output = run_schtasks_silent(&[
-            "/Create",
-            "/TN",
-            AUTOSTART_ADMIN_TASK_NAME,
-            "/TR",
-            &task_run,
-            "/SC",
-            "ONLOGON",
-            "/RL",
-            "HIGHEST",
-            "/F",
-        ])
-        .map_err(|e| AppError::Internal(format!("执行 schtasks 失败: {}", e)))?;
-
-        if !output.status.success() || !autostart_admin_task_exists() {
-            let err = String::from_utf8_lossy(&output.stderr);
-            if err.contains("拒绝访问")
-                || err.contains("Access is denied")
-                || err.contains("0x80070005")
-            {
-                return Err(AppError::Validation(
-                    "需要管理员权限才能开启管理员开机自启动".to_string(),
-                ));
-            }
-            return Err(AppError::Internal(format!(
-                "schtasks create failed: {} {}",
-                err,
-                String::from_utf8_lossy(&output.stdout)
-            )));
-        }
-    } else {
-        let _ = remove_autostart_admin_task();
-        if autostart_admin_task_exists() {
-            return Err(AppError::Validation(
-                "删除开机自启任务失败：需要管理员权限。请以管理员身份重启应用后再关闭".to_string(),
-            ));
-        }
+fn delete_task(name: &str) -> AppResult<()> {
+    if task_exists(name) && !run_schtasks_silent(&["/Delete", "/TN", name, "/F"])?.status.success() {
+        return Err(AppError::Validation("删除开机自启任务失败，请以管理员身份重试".into()));
     }
     Ok(())
 }
 
 #[tauri::command]
 pub fn is_autostart_admin_enabled() -> bool {
-    autostart_admin_task_exists()
+    std::iter::once(crate::APP_DISPLAY_NAME).chain(OLD_NAMES).any(task_exists)
+}
+
+#[tauri::command]
+pub fn set_autostart_admin(enabled: bool) -> AppResult<()> {
+    if !enabled {
+        for name in OLD_NAMES { delete_task(name)?; }
+        return delete_task(crate::APP_DISPLAY_NAME);
+    }
+    if !check_is_admin() {
+        return Err(AppError::Validation("需要管理员权限才能开启管理员开机自启动".into()));
+    }
+    // Never discard the old working registration before creation succeeds.
+    let existed = task_exists(crate::APP_DISPLAY_NAME);
+    let output = run_schtasks_silent(&[
+        "/Create", "/TN", crate::APP_DISPLAY_NAME, "/TR", &startup_command()?,
+        "/SC", "ONLOGON", "/RL", "HIGHEST", "/F",
+    ])?;
+    if !output.status.success() {
+        return Err(AppError::Internal(format!("创建开机自启任务失败：{}", String::from_utf8_lossy(&output.stderr))));
+    }
+    let cleanup = || -> AppResult<()> {
+        for name in OLD_NAMES { delete_task(name)?; }
+        update_run(false, false)?;
+        Ok(())
+    };
+    if let Err(err) = cleanup() {
+        if !existed { let _ = delete_task(crate::APP_DISPLAY_NAME); }
+        return Err(err);
+    }
+    Ok(())
+}
+
+// Don't turn a disabled task back on, or rewrite unrelated/custom tasks.
+// schtasks /XML emits UTF-16 on some Windows versions.
+fn task_xml(xml: &[u8]) -> String {
+    if xml.starts_with(&[0xff, 0xfe]) || xml.get(1) == Some(&0) {
+        String::from_utf16_lossy(&xml.chunks_exact(2)
+            .map(|p| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<_>>())
+    } else {
+        String::from_utf8_lossy(xml).into_owned()
+    }.to_ascii_lowercase()
+}
+
+fn migratable_task(xml: &[u8]) -> bool {
+    let text = task_xml(xml);
+    text.contains("<logontrigger>") && !text.contains("<enabled>false</enabled>")
+        && text.contains("--minimized")
+}
+
+#[cfg(test)]
+mod startup_name_tests {
+    use super::{legacy_target_is_ours, migratable_task};
+
+    #[test]
+    fn installed_upstream_copy_stays_independent() {
+        let current = std::path::Path::new(r"C:\Apps\KongYe\空叶剪切板.exe");
+        let upstream = r#""D:\Apps\WinPaste\winpaste-app.exe" --minimized"#;
+        assert!(!legacy_target_is_ours(upstream, current, |_| false));
+        assert!(legacy_target_is_ours(upstream, current, |_| true));
+        assert!(legacy_target_is_ours(r"C:\Apps\KongYe\winpaste-app.exe", current, |_| false));
+        assert!(legacy_target_is_ours(r"D:\Test\空叶剪贴板.exe", current, |_| false));
+        assert!(!legacy_target_is_ours(r"%APPDATA%\winpaste-app.exe", current, |_| true));
+    }
+
+    #[test]
+    fn disabled_admin_tasks_are_not_recreated() {
+        let enabled = "<LogonTrigger><Enabled>true</Enabled></LogonTrigger><Arguments>--minimized</Arguments>";
+        let wide = enabled.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+        assert!(migratable_task(&wide));
+        assert!(!migratable_task(enabled.replace("true", "false").as_bytes()));
+    }
+}
+
+pub(crate) fn reconcile_autostart(admin: Option<&str>) -> AppResult<()> {
+    let elevated = check_is_admin();
+    let current = task_exists(crate::APP_DISPLAY_NAME);
+    let old = OLD_NAMES.into_iter().find(|name| task_exists(name));
+    if current || old.is_some() {
+        // A non-elevated launch can recognize a legacy task but must not
+        // register a second startup path or trigger an elevation prompt.
+        if !elevated { return Ok(()); }
+        if admin == Some("false") {
+            set_autostart_admin(false)?;
+        } else if current {
+            for name in OLD_NAMES { delete_task(name)?; }
+            return update_run(false, false).map_err(AppError::from);
+        } else if let Some(name) = old {
+            let output = run_schtasks_silent(&["/Query", "/TN", name, "/XML"])?;
+            if output.status.success() && migratable_task(&output.stdout) {
+                set_autostart_admin(true)?;
+            }
+            return Ok(());
+        }
+    } else if elevated && admin == Some("true") {
+        // The upstream app can share the old data directory. Its own task
+        // is not permission to create a second startup for this installation.
+        if OLD_NAMES.into_iter().any(|name| run_schtasks_silent(&["/Query", "/TN", name])
+            .is_ok_and(|out| out.status.success())) { return Ok(()); }
+        // The UI explicitly requested admin startup before restarting.
+        return set_autostart_admin(true);
+    }
+    update_run(true, true)?;
+    Ok(())
 }
 
 /// 读取安装程序语言选择（NSIS MUI_LANGDLL 写入 HKCU）。
@@ -194,14 +304,15 @@ pub fn get_installer_language() -> AppResult<Option<String>> {
     use winreg::RegKey;
 
     // NSIS 模板：MANUKEY = Software\<manufacturer>，MANUPRODUCTKEY = <MANUKEY>\<productName>
-    // manufacturer 未配置时取 identifier 第二段（com.winpaste.app -> winpaste）
-    const MANUPRODUCTKEY: &str = "Software\\winpaste\\WinPaste";
-
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let Ok(key) = hkcu.open_subkey(MANUPRODUCTKEY) else {
-        return Ok(None);
-    };
-    let Ok(raw) = key.get_value::<String, _>("Installer Language") else {
+    // Older installers derived their manufacturer from the app identifier.
+    let raw = ["Mayleaves", "winpaste"].into_iter().find_map(|publisher| {
+        std::iter::once(crate::APP_DISPLAY_NAME).chain(OLD_NAMES).find_map(|name| {
+            let key = hkcu.open_subkey(format!(r"Software\{publisher}\{name}")).ok()?;
+            key.get_value::<String, _>("Installer Language").ok()
+        })
+    });
+    let Some(raw) = raw else {
         return Ok(None);
     };
     let langid: u32 = match raw.trim().parse() {

@@ -212,6 +212,11 @@
   text-overflow: ellipsis;
 }
 
+.setting-item.copy-cleanup span.item-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .data-panel {
   background: var(--bg-input);
   color: var(--text-primary);

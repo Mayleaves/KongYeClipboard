@@ -52,6 +52,7 @@ pub fn toggle_clipboard_pin(
              real_id = new_id;
              if let Ok(deleted_ids) = state.repo.enforce_limit_with_conn(&conn, Some(&data_dir)) {
                  for deleted_id in deleted_ids {
+                     crate::services::paste_queue::remove(&app_handle, deleted_id);
                      let _ = app_handle.emit("clipboard-removed", deleted_id);
                  }
              }
@@ -59,8 +60,13 @@ pub fn toggle_clipboard_pin(
                  let mut session_items = session.inner().0.lock().unwrap();
                  if let Some(item) = session_items.iter_mut().find(|i| i.id == id) {
                      item.id = new_id;
+                     session.forget_ocr(id);
                  }
              }
+             if entry.content_type == "image" {
+                 crate::services::image_ocr::enqueue(&app_handle, new_id);
+             }
+             crate::services::paste_queue::remap(&app_handle, id, new_id);
         }
     }
 
@@ -94,12 +100,17 @@ pub fn update_tags(app_handle: AppHandle, state: State<'_, DbState>, session: St
             if let Some(item) = session_items.iter_mut().find(|i| i.id == id) {
                 item.id = new_id;
                 item.tags = snapshot.tags;
+                session.forget_ocr(id);
             }
         }
+        if snapshot.content_type == "image" {
+            crate::services::image_ocr::enqueue(&app_handle, new_id);
+        }
+        crate::services::paste_queue::remap(&app_handle, id, new_id);
         return Ok(new_id);
     }
 
-    let old_sensitive = {
+    let (old_sensitive, old_private) = {
         let conn = state.conn.lock().unwrap();
         let tags_json: Option<String> = conn
             .query_row("SELECT tags FROM clipboard_history WHERE id = ?", [id], |row| row.get(0))
@@ -108,10 +119,11 @@ pub fn update_tags(app_handle: AppHandle, state: State<'_, DbState>, session: St
             .as_deref()
             .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
             .unwrap_or_default();
-        has_sensitive_tag(&prev_tags)
+        (has_sensitive_tag(&prev_tags), crate::services::image_ocr::is_private(&prev_tags))
     };
 
     let new_sensitive = has_sensitive_tag(&tags);
+    let new_private = crate::services::image_ocr::is_private(&tags);
     state.tag_repo.update_entry_tags(id, tags).map_err(AppError::from)?;
     if old_sensitive != new_sensitive {
         let queue = app_handle.state::<EncryptionQueueState>();
@@ -121,6 +133,9 @@ pub fn update_tags(app_handle: AppHandle, state: State<'_, DbState>, session: St
             EncryptionAction::Decrypt
         };
         queue.0.enqueue(EncryptionJob { id, action });
+    } else if old_private && !new_private {
+        // The UI also masks the 'password' tag, which needs no decrypt job.
+        crate::services::image_ocr::enqueue(&app_handle, id);
     }
     Ok(id)
 }
@@ -156,6 +171,9 @@ pub async fn add_manual_item(
     let app_data_dir = app_handle.state::<AppDataDir>();
     let data_dir = app_data_dir.0.lock().unwrap().clone();
     let new_id = state.repo.save(&entry, Some(&data_dir))?;
+    if entry.content_type == "image" {
+        crate::services::image_ocr::enqueue(&app_handle, new_id);
+    }
     let _ = app_handle.emit("clipboard-changed", ());
     Ok(new_id)
 }
@@ -175,10 +193,14 @@ pub async fn update_item_content(
         if let Some(item) = session_items.iter_mut().find(|i| i.id == id) {
             item.content = new_content.clone();
             item.preview = preview.clone();
+            session.forget_ocr(id);
         }
     }
 
     state.repo.update_entry_content(id, &new_content, &preview).map_err(AppError::from)?;
+    if new_content.starts_with("data:image/") {
+        crate::services::image_ocr::enqueue(&app_handle, id);
+    }
     let _ = app_handle.emit("clipboard-changed", ());
     Ok(())
 }

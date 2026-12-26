@@ -57,13 +57,51 @@ fn list_payload_is_full_content(content_type: &str, content: &str) -> bool {
 // SVG). Stale files are cleaned up at startup via cleanup_svg_temp_files().
 static SVG_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Remove leftover winpaste_SVG_* temp files from previous runs. Called at
+// WM_CLIPBOARDUPDATE can arrive before the writer returns. Keep sequence
+// publication and reads on the listener thread mutually exclusive. Only
+// hold this during a physical write, never while decoding, retrying or
+// sending keystrokes. A rich paste can publish both a bitmap and HTML.
+static APP_WRITE_SEQUENCE: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+
+fn write_clipboard<T, E>(write: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    let mut own = APP_WRITE_SEQUENCE.lock().unwrap_or_else(|e| e.into_inner());
+    let result = write();
+    if result.is_ok() {
+        *own = Some(crate::infrastructure::windows_api::win_clipboard::get_clipboard_sequence_number());
+    }
+    result
+}
+
+pub(super) fn clipboard_sequences() -> (u32, Option<u32>) {
+    let own = APP_WRITE_SEQUENCE.lock().unwrap_or_else(|e| e.into_inner());
+    (crate::infrastructure::windows_api::win_clipboard::get_clipboard_sequence_number(), *own)
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn replace_copied_text(
+    owner: HWND,
+    expected_seq: u32,
+    original: &str,
+    replacement: &str,
+) -> Option<u32> {
+    let mut own = APP_WRITE_SEQUENCE.lock().unwrap_or_else(|e| e.into_inner());
+    let (sequence, replaced) = unsafe {
+        crate::infrastructure::windows_api::win_clipboard::replace_copied_text(
+            owner, expected_seq, original, replacement,
+        )
+    }?;
+    *own = Some(sequence);
+    replaced.then_some(sequence)
+}
+
+/// Remove leftover SVG temp files from previous runs. Called at
 /// startup — by then nothing references the old clipboard payloads anymore.
 pub fn cleanup_svg_temp_files() {
+    let svg_prefix = format!("{}_SVG_", crate::APP_DISPLAY_NAME);
     if let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with("winpaste_SVG_") {
+            if name.starts_with("winpaste_SVG_") || name.starts_with(svg_prefix.as_str()) {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
@@ -82,7 +120,7 @@ fn set_clipboard_files_with_self_skip_hash(win_paths: Vec<String>) -> AppResult<
     crate::LAST_APP_SET_HASH.store(hdrop_hash, Ordering::SeqCst);
     crate::info!("[DEBUG] copy_to_clipboard: SETTING LAST_APP_SET_HASH to {} for {} paths", hdrop_hash, win_paths.len());
     unsafe {
-        crate::infrastructure::windows_api::win_clipboard::set_clipboard_files(win_paths)
+        write_clipboard(|| crate::infrastructure::windows_api::win_clipboard::set_clipboard_files(win_paths))
             .map_err(|e| {
                 crate::info!("[ERROR] set_clipboard_files failed: {}", e);
                 AppError::from(e)
@@ -91,7 +129,7 @@ fn set_clipboard_files_with_self_skip_hash(win_paths: Vec<String>) -> AppResult<
     Ok(())
 }
 
-fn split_rich_html_and_image_fallback(html: &str) -> (String, Option<String>) {
+pub(super) fn split_rich_html_and_image_fallback(html: &str) -> (String, Option<String>) {
     if let Some(start) = html.rfind(RICH_IMAGE_FALLBACK_PREFIX) {
         let marker_start = start + RICH_IMAGE_FALLBACK_PREFIX.len();
         if let Some(end_rel) = html[marker_start..].find(RICH_IMAGE_FALLBACK_SUFFIX) {
@@ -569,7 +607,8 @@ async fn copy_content_to_system_clipboard(
                         .decode(b64_data)
                         .map_err(|e| AppError::Internal(format!("Base64 解码失败: {}", e)))?;
                     let temp_path = std::env::temp_dir().join(format!(
-                        "winpaste_SVG_{}_{}.svg",
+                        "{}_SVG_{}_{}.svg",
+                        crate::APP_DISPLAY_NAME,
                         current_time,
                         SVG_TEMP_COUNTER.fetch_add(1, Ordering::SeqCst)
                     ));
@@ -595,7 +634,7 @@ async fn copy_content_to_system_clipboard(
                 }
             } else {
                 let mut clipboard = arboard::Clipboard::new().map_err(AppError::from)?;
-                clipboard.set_text(content.to_string()).map_err(AppError::from)?;
+                write_clipboard(|| clipboard.set_text(content.to_string())).map_err(AppError::from)?;
             }
         }
         ct if ct == "rich_text" || (paste_with_format && html_content.is_some()) => {
@@ -614,18 +653,18 @@ async fn copy_content_to_system_clipboard(
                             let (primary_hash, _secondary_hash) = copy_image_bytes_to_clipboard(bytes, current_time)?;
                             crate::LAST_APP_SET_HASH_ALT.store(primary_hash, Ordering::SeqCst);
                             unsafe {
-                                crate::infrastructure::windows_api::win_clipboard::append_clipboard_text_and_html(content, &cf_html)
+                                write_clipboard(|| crate::infrastructure::windows_api::win_clipboard::append_clipboard_text_and_html(content, &cf_html))
                                     .map_err(AppError::from)?;
                             }
                         } else {
                             unsafe {
-                                crate::infrastructure::windows_api::win_clipboard::set_clipboard_text_and_html(content, &cf_html)
+                                write_clipboard(|| crate::infrastructure::windows_api::win_clipboard::set_clipboard_text_and_html(content, &cf_html))
                                     .map_err(AppError::from)?;
                             }
                         }
                     } else {
                         unsafe {
-                            crate::infrastructure::windows_api::win_clipboard::set_clipboard_text_and_html(content, &cf_html)
+                            write_clipboard(|| crate::infrastructure::windows_api::win_clipboard::set_clipboard_text_and_html(content, &cf_html))
                                 .map_err(AppError::from)?;
                         }
                     }
@@ -644,7 +683,7 @@ async fn copy_content_to_system_clipboard(
     Ok(())
 }
 
-fn generate_cf_html(html: &str) -> String {
+pub(super) fn generate_cf_html(html: &str) -> String {
     static BODY_OPEN_RE: OnceLock<Regex> = OnceLock::new();
     static BODY_CLOSE_RE: OnceLock<Regex> = OnceLock::new();
     static HTML_TAG_RE: OnceLock<Regex> = OnceLock::new();
@@ -777,7 +816,7 @@ fn copy_image_bytes_to_clipboard(
     };
 
     let gif_temp_path = unsafe {
-        crate::infrastructure::windows_api::win_clipboard::set_clipboard_image_with_formats(
+        write_clipboard(|| crate::infrastructure::windows_api::win_clipboard::set_clipboard_image_with_formats(
             crate::infrastructure::windows_api::win_clipboard::ImageData {
                 width: width as usize,
                 height: height as usize,
@@ -785,7 +824,7 @@ fn copy_image_bytes_to_clipboard(
             },
             if is_gif { Some(&bytes) } else { None },
             Some(&png_buf),
-        ).map_err(AppError::from)?
+        )).map_err(AppError::from)?
     };
 
     if let Some(path) = gif_temp_path {
@@ -808,7 +847,7 @@ async fn copy_text_with_retry(
     while retries > 0 {
         let res = {
             let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-            clipboard.set_text(content.to_string())
+            write_clipboard(|| clipboard.set_text(content.to_string()))
         };
 
         match res {
@@ -1253,6 +1292,8 @@ fn handle_post_paste_actions(
         let data_dir = app_data.0.lock().unwrap();
         
         if state.repo.delete(id, Some(&data_dir)).is_ok() {
+            drop(data_dir);
+            crate::services::paste_queue::remove(app_handle, id);
             let _ = app_handle.emit("clipboard-removed", id);
         }
     } else if id > 0 {

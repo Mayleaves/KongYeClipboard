@@ -43,14 +43,14 @@ pub fn init(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     
     // 2. Logger Initialization
     crate::logger::init(app_dir.join("winpaste.log"));
-    info!(">>> [STARTUP] winpaste starting up...");
+    info!(">>> [STARTUP] {} starting up...", crate::APP_DISPLAY_NAME);
     
     // 3. Database Initialization
     let db_path = app_dir.join("clipboard.db");
     let db_path_str = db_path.to_string_lossy();
     let conn = database::init_db(&db_path_str).map_err(|e| {
         let err_msg = format!("数据库初始化失败: {}", e);
-        WindowExt::show_error_box("winpaste 启动错误", &err_msg);
+        WindowExt::show_error_box(&format!("{} 启动错误", crate::APP_DISPLAY_NAME), &err_msg);
         e
     })?;
     let conn_arc = std::sync::Arc::new(std::sync::Mutex::new(conn));
@@ -80,6 +80,7 @@ pub fn init(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // 5. App State Management
     setup_state(app, conn_arc.clone(), search_conn, &settings, app_dir.clone());
     app.manage(EncryptionQueueState(init_encryption_queue(app_handle.clone())));
+    crate::services::image_ocr::start_indexer(&app_handle);
     spawn_sensitive_alignment(app_handle.clone());
     
     // 6. Window Initialization (Pinned/Focus)
@@ -127,10 +128,11 @@ fn resolve_data_dir(app: &App) -> Result<std::path::PathBuf, Box<dyn std::error:
     // Cleanup temp files
     std::thread::spawn(|| {
         let temp_dir = std::env::temp_dir();
+        let clip_prefix = format!("{}_Clip_", crate::APP_DISPLAY_NAME);
         if let Ok(entries) = std::fs::read_dir(&temp_dir) {
             for entry in entries.flatten() {
                 if let Ok(name) = entry.file_name().into_string() {
-                    if name.starts_with("winpaste_Clip_") {
+                    if name.starts_with("winpaste_Clip_") || name.starts_with(clip_prefix.as_str()) {
                         let _ = std::fs::remove_file(entry.path());
                     }
                 }
@@ -189,19 +191,9 @@ fn apply_startup_resets(repo: &impl SettingsRepository) {
 
     // 管理员权限开机自启动：设置变更需要提权时，前端会先保存意图再重启为管理员。
     // 这里在（提权）启动时把意图落地为任务计划程序的实际状态。
-    let autostart_admin = repo
-        .get("app.autostart_admin")
-        .unwrap_or(Some("false".to_string()))
-        .unwrap_or("false".to_string());
-    let task_exists = crate::app::commands::system_cmd::is_autostart_admin_enabled();
-    if autostart_admin == "true" {
-        if !task_exists {
-            info!(">>> [STARTUP] Applying pending admin autostart (create task).");
-            let _ = crate::app::commands::system_cmd::set_autostart_admin(true);
-        }
-    } else if task_exists && crate::app::commands::system_cmd::check_is_admin() {
-        info!(">>> [STARTUP] Admin autostart disabled by user, removing task.");
-        let _ = crate::app::commands::system_cmd::set_autostart_admin(false);
+    let admin = repo.get("app.autostart_admin").ok().flatten();
+    if let Err(error) = crate::app::commands::system_cmd::reconcile_autostart(admin.as_deref()) {
+        crate::error!("Failed to reconcile startup registration: {}", error);
     }
 }
 
@@ -209,6 +201,8 @@ pub struct StartupSettings {
     pub theme: String,
     pub persistent: bool,
     pub capture_files: bool,
+    pub clean_link_tracking: bool,
+    pub merge_pdf_lines: bool,
     pub capture_rich_text: bool,
     pub deduplicate: bool,
     pub silent_start: bool,
@@ -240,6 +234,8 @@ fn load_settings(repo: &impl SettingsRepository) -> StartupSettings {
         theme: repo.get("app.theme").unwrap_or(Some("retro".to_string())).unwrap_or("retro".to_string()),
         persistent: repo.get("app.persistent").unwrap_or(Some("true".to_string())).map(|v| v == "true").unwrap_or(true),
         capture_files: repo.get("app.capture_files").unwrap_or(Some("true".to_string())).map(|v| v == "true").unwrap_or(true),
+        clean_link_tracking: repo.get("app.clean_link_tracking").ok().flatten().as_deref() != Some("false"),
+        merge_pdf_lines: repo.get("app.merge_pdf_lines").ok().flatten().as_deref() != Some("false"),
         capture_rich_text: repo.get("app.capture_rich_text").unwrap_or(Some("false".to_string())).map(|v| v == "true").unwrap_or(false),
         deduplicate: repo.get("app.deduplicate").unwrap_or(Some("true".to_string())).map(|v| v == "true").unwrap_or(true),
         silent_start: repo.get("app.silent_start").unwrap_or(Some("true".to_string())).map(|v| v == "true").unwrap_or(true),
@@ -297,6 +293,8 @@ fn setup_state(
         persistent: AtomicBool::new(s.persistent),
         theme: std::sync::Mutex::new(s.theme.clone()),
         capture_files: AtomicBool::new(s.capture_files),
+        clean_link_tracking: AtomicBool::new(s.clean_link_tracking),
+        merge_pdf_lines: AtomicBool::new(s.merge_pdf_lines),
         capture_rich_text: AtomicBool::new(s.capture_rich_text),
         silent_start: AtomicBool::new(s.silent_start),
         delete_after_paste: AtomicBool::new(s.delete_after_paste),
@@ -320,7 +318,7 @@ fn setup_state(
         monitors: std::sync::Mutex::new(Vec::new()),
     });
     
-    app.manage(SessionHistory(std::sync::Mutex::new(std::collections::VecDeque::new())));
+    app.manage(SessionHistory::default());
     app.manage(AppDataDir(std::sync::Mutex::new(app_dir)));
     app.manage(PasteQueue::default());
 }
@@ -389,37 +387,10 @@ fn start_services(app: &App, s: &StartupSettings, app_handle: AppHandle) {
     // Daily app announcement ping
     init_announcement_ping(app, &db_state.settings_repo);
 
-    // Register initial hotkey
-    let hotkey_str = s.main_hotkey.clone();
-    {
-        let mut guard = HOTKEY_STRING.lock().unwrap();
-        *guard = hotkey_str.clone();
-    }
-    if !hotkey_str.is_empty() {
-        let _ = crate::app::commands::register_hotkey(app_handle.clone(), hotkey_str);
-    }
-    
-    // Sequential Hotkey (only register when mode is enabled)
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
-    if s.sequential_mode {
-        if let Ok(shortcut) = normalize_shortcut_string(&s.sequential_hotkey).parse::<Shortcut>() {
-            let _ = app.global_shortcut().register(shortcut);
-        }
-    }
-
-    // Rich Paste Hotkey
-    if !s.rich_paste_hotkey.is_empty() {
-        if let Ok(shortcut) = normalize_shortcut_string(&s.rich_paste_hotkey).parse::<Shortcut>() {
-            let _ = app.global_shortcut().register(shortcut);
-        }
-    }
-
-    // Search Hotkey (show window + focus search box)
-    if !s.search_hotkey.is_empty() {
-        if let Ok(shortcut) = normalize_shortcut_string(&s.search_hotkey).parse::<Shortcut>() {
-            let _ = app.global_shortcut().register(shortcut);
-        }
-    }
+    let disable_fullscreen_hotkeys = db_state.settings_repo
+        .get("app.disable_hotkeys_fullscreen").ok().flatten().as_deref() == Some("true");
+    crate::app::commands::hotkey_cmd::set_fullscreen_policy(disable_fullscreen_hotkeys);
+    let _ = crate::app::commands::register_hotkey(app_handle.clone(), s.main_hotkey.clone());
 
     // Win+V Migration: If an old user has app.use_win_v_shortcut enabled AND their registry is currently optimized (from the old version),
     // we restore their registry to normal (since we now use pure hook interception) and restart explorer once.
@@ -441,6 +412,9 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(std::time::Duration::from_millis(150));
+
+            // A video or slideshow can switch to fullscreen without changing HWND.
+            crate::app::commands::hotkey_cmd::sync_fullscreen_hotkeys();
 
             let settings = match app_handle.try_state::<SettingsState>() {
                 Some(s) => s,
@@ -749,7 +723,8 @@ fn setup_tray(app: &App, hide_tray: bool, lightweight: bool) {
 
     let show_i = MenuItem::with_id(app, "show", "显示主界面", true, None::<&str>).unwrap();
     let lightweight_i = CheckMenuItem::with_id(app, "lightweight", "轻量模式（仅记录）", true, lightweight, None::<&str>).unwrap();
-    let quit_i = MenuItem::with_id(app, "quit", "退出 winpaste", true, None::<&str>).unwrap();
+    let app_name = crate::APP_DISPLAY_NAME;
+    let quit_i = MenuItem::with_id(app, "quit", format!("退出 {}", app_name), true, None::<&str>).unwrap();
     let menu = Menu::with_items(app, &[&show_i, &lightweight_i, &quit_i]).unwrap();
 
     let _ = LIGHTWEIGHT_CHECK_ITEM.set(Mutex::new(Some(lightweight_i.clone())));
@@ -760,7 +735,7 @@ fn setup_tray(app: &App, hide_tray: bool, lightweight: bool) {
 
     let tray = TrayIconBuilder::with_id("main_tray")
         .icon(icon)
-        .tooltip("winpaste")
+        .tooltip(app_name)
         .show_menu_on_left_click(false)
         .menu(&menu)
         .on_menu_event(|app, event| {
@@ -950,44 +925,35 @@ pub(crate) fn normalize_shortcut_string(hk: &str) -> String {
 }
 
 pub fn handle_global_shortcut(app: &AppHandle, shortcut: &tauri_plugin_global_shortcut::Shortcut) {
-    use tauri_plugin_global_shortcut::Shortcut;
+    use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+    // A WM_HOTKEY may already have been queued before unregistration.
+    if crate::app::commands::hotkey_cmd::hotkeys_suppressed()
+        && *shortcut != Shortcut::new(Some(Modifiers::SUPER), Code::KeyV)
+    {
+        return;
+    }
+    let settings = app.state::<SettingsState>();
+    // Sequential paste is one step per press. The toggle debounce below
+    // would otherwise swallow rapid taps and the first tap after showing UI.
+    if settings.sequential_mode.load(Ordering::Relaxed) {
+        if crate::app::commands::hotkey_cmd::sequential_shortcut(&settings).ok().as_ref() == Some(shortcut) {
+            if !crate::app::window_manager::is_lightweight(app) {
+                crate::services::paste_queue::paste_next_step(app.clone());
+            }
+            return;
+        }
+    }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
     let last = crate::global_state::LAST_GLOBAL_HOTKEY_TIMESTAMP.swap(now, std::sync::atomic::Ordering::Relaxed);
     if now.saturating_sub(last) < 300 {
         return;
     }
 
-    let settings = app.state::<SettingsState>();
-
     if let Ok(main_s) = {
         let val = settings.main_hotkey.lock().unwrap().clone();
         normalize_shortcut_string(&val).parse::<Shortcut>()
     } {
         if shortcut == &main_s { toggle_window(app); return; }
-    }
-
-    if let Ok(seq_s) = {
-        let val = settings.sequential_paste_hotkey.lock().unwrap().clone();
-        normalize_shortcut_string(&val).parse::<Shortcut>()
-    } {
-        if shortcut == &seq_s {
-            // 轻量模式 = 仅记录，不执行顺序粘贴
-            if !crate::app::window_manager::is_lightweight(app) {
-                let is_seq = settings.sequential_mode.load(Ordering::Relaxed);
-                let has_items = {
-                    let q_notification = app.state::<PasteQueue>().inner().0.lock().unwrap();
-                    !q_notification.items.is_empty()
-                };
-                if is_seq || has_items {
-                    tauri::async_runtime::spawn({
-                        let app = app.clone();
-                        async move {
-                            crate::services::paste_queue::paste_next_step(app).await;
-                        }
-                    });
-                }
-            }
-        }
     }
 
     if let Ok(rich_s) = {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -14,6 +14,7 @@ interface UseHotkeyConfigOptions {
   searchHotkey: string;
   setSearchHotkey: (val: string) => void;
   sequentialMode: boolean;
+  setSequentialModeState: (enabled: boolean) => void;
   isRecording: boolean;
   setIsRecording: (val: boolean) => void;
   isRecordingSequential: boolean;
@@ -37,6 +38,7 @@ export const useHotkeyConfig = ({
   searchHotkey,
   setSearchHotkey,
   sequentialMode,
+  setSequentialModeState,
   isRecording,
   setIsRecording,
   isRecordingSequential,
@@ -52,6 +54,11 @@ export const useHotkeyConfig = ({
   const checkHotkeyConflict = useCallback(
     (newHotkey: string, mode: HotkeyMode): boolean => {
       if (!newHotkey) return false;
+
+      if (mode === "sequential" && /^ctrl\+[cv]$/i.test(newHotkey)) {
+        pushToast(t("queue_reserved_hotkeys"), 5000);
+        return true;
+      }
 
       if (newHotkey.toUpperCase() === "CTRL+F") {
         const reservedMsg = t("ctrl_f_reserved") || "Ctrl+F 为内置搜索快捷键，无法绑定";
@@ -128,35 +135,46 @@ export const useHotkeyConfig = ({
     [checkHotkeyConflict, pushToast, saveAppSetting, setHotkey, setIsRecording, t]
   );
 
+  // These dedicated commands register shortcuts and persist the setting in
+  // one operation. Keep the old UI state until Windows accepts the change.
+  const changingQueue = useRef(false);
+  const updateSequentialMode = useCallback(async (enabled: boolean) => {
+    if (changingQueue.current || enabled === sequentialMode) return;
+    if (enabled && checkHotkeyConflict(sequentialHotkey, "sequential")) return;
+    changingQueue.current = true;
+    try {
+      await invoke("set_sequential_mode", { enabled });
+      setSequentialModeState(enabled);
+    } catch (err) {
+      pushToast(t("queue_mode_failed") + String(err), 5000);
+    } finally {
+      changingQueue.current = false;
+    }
+  }, [sequentialMode, sequentialHotkey, checkHotkeyConflict, setSequentialModeState, pushToast, t]);
+
   const updateSequentialHotkey = useCallback(
     async (rawHotkey: string) => {
       const newHotkey = normalizeHotkey(rawHotkey);
-      const hasConflict = checkHotkeyConflict(newHotkey, "sequential");
-      if (hasConflict) {
+      if (changingQueue.current || checkHotkeyConflict(newHotkey, "sequential")) {
         setIsRecordingSequential(false);
         return;
       }
 
-      if (newHotkey) {
-        try {
-          await invoke<boolean>("test_hotkey_available", { hotkey: newHotkey });
-        } catch (err) {
-          const errorMsg = `❌ ${newHotkey}: ${err || "快捷键被占用"}`;
-          pushToast(errorMsg, 5000);
-          setIsRecordingSequential(false);
-          return;
-        }
+      changingQueue.current = true;
+      try {
+        await invoke("set_sequential_hotkey", { hotkey: newHotkey });
+        setSequentialHotkey(newHotkey);
+      } catch (err) {
+        pushToast(t("hotkey_register_failed") + String(err), 5000);
+      } finally {
+        changingQueue.current = false;
+        setIsRecordingSequential(false);
       }
-
-      setSequentialHotkey(newHotkey);
-      saveAppSetting("sequential_hotkey", newHotkey);
-      await invoke("set_sequential_hotkey", { hotkey: newHotkey }).catch(console.error);
-      setIsRecordingSequential(false);
     },
     [
       checkHotkeyConflict,
       pushToast,
-      saveAppSetting,
+      t,
       setSequentialHotkey,
       setIsRecordingSequential
     ]
@@ -274,6 +292,7 @@ export const useHotkeyConfig = ({
   return {
     checkHotkeyConflict,
     updateHotkey,
+    updateSequentialMode,
     updateSequentialHotkey,
     updateRichPasteHotkey,
     updateSearchHotkey

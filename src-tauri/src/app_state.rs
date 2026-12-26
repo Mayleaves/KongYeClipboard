@@ -9,6 +9,8 @@ pub struct SettingsState {
     pub persistent: AtomicBool,
     pub theme: Mutex<String>,
     pub capture_files: AtomicBool,
+    pub clean_link_tracking: AtomicBool,
+    pub merge_pdf_lines: AtomicBool,
     pub capture_rich_text: AtomicBool,
     pub silent_start: AtomicBool,
     pub delete_after_paste: AtomicBool,
@@ -39,14 +41,48 @@ pub struct SettingsState {
 #[derive(Default)]
 pub struct PasteQueueState {
     pub items: VecDeque<i64>,
-    pub last_action_was_paste: bool,
-    pub last_pasted_content: Option<String>,
+    // One foreground window per requested step, including the in-flight step.
+    pub targets: VecDeque<usize>,
+    pub generation: u64,
+    pub running: bool,
 }
 
 #[derive(Default)]
 pub struct PasteQueue(pub Mutex<PasteQueueState>);
 
-pub struct SessionHistory(pub Mutex<VecDeque<ClipboardEntry>>);
+// Session-only images must never send recognized text to the on-disk index.
+// When taking both locks, always lock the entries before the OCR cache.
+#[derive(Default)]
+pub struct SessionHistory(
+    pub Mutex<VecDeque<ClipboardEntry>>,
+    Mutex<std::collections::HashMap<i64, String>>,
+);
+
+impl SessionHistory {
+    pub fn forget_ocr(&self, id: i64) {
+        if id < 0 {
+            self.1.lock().unwrap().remove(&id);
+        }
+    }
+
+    pub fn store_ocr(&self, id: i64, content: &str, key: String) -> bool {
+        let entries = self.0.lock().unwrap();
+        if id >= 0 || !content.starts_with("data:image/") || !entries.iter().any(|e| {
+            e.id == id && e.content_type == "image" && e.content == content
+                && !crate::services::image_ocr::is_private(&e.tags)
+        }) {
+            return false;
+        }
+        self.1.lock().unwrap().insert(id, key);
+        true
+    }
+
+    pub fn matches_ocr(&self, entry: &ClipboardEntry, key: &str) -> bool {
+        entry.id < 0 && entry.content_type == "image" && !key.is_empty()
+            && !crate::services::image_ocr::is_private(&entry.tags)
+            && self.1.lock().unwrap().get(&entry.id).is_some_and(|s| s.contains(key))
+    }
+}
 
 pub struct AppDataDir(pub Mutex<std::path::PathBuf>);
 

@@ -14,7 +14,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HWND_MESSAGE,
 };
 
-pub fn listen_clipboard(callback: Arc<dyn Fn() + Send + Sync + 'static>) {
+// Pass the listener's own window to the synchronous callback. A conditional
+// clipboard replacement needs a valid owner even with the main webview closed.
+type ClipboardCallback = Arc<dyn Fn(usize) + Send + Sync + 'static>;
+
+pub fn listen_clipboard(callback: ClipboardCallback) {
     #[cfg(target_os = "windows")]
     std::thread::spawn(move || {
         unsafe {
@@ -86,7 +90,7 @@ pub fn listen_clipboard(callback: Arc<dyn Fn() + Send + Sync + 'static>) {
                 let current_hash = hasher.finish();
                 if current_hash != last_hash {
                     last_hash = current_hash;
-                    callback();
+                    callback(0);
                 }
             }
             std::thread::sleep(std::time::Duration::from_millis(500));
@@ -100,8 +104,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_CLIPBOARDUPDATE => {
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA);
             if ptr != 0 {
-                let callback = &*(ptr as *const Arc<dyn Fn() + Send + Sync + 'static>);
-                callback();
+                let callback = &*(ptr as *const ClipboardCallback);
+                callback(hwnd.0 as usize);
             }
             LRESULT(0)
         }

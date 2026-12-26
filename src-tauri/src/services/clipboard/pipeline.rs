@@ -1,6 +1,7 @@
 use tauri::{AppHandle, Manager, Emitter};
 use crate::domain::models::ClipboardEntry;
-use crate::app_state::{SettingsState, SessionHistory, AppDataDir, PasteQueue};
+use crate::app_state::{SettingsState, SessionHistory, AppDataDir};
+use crate::services::paste_queue;
 use crate::database::{DbState, is_text_type};
 use crate::services::clipboard::utils::*;
 use std::sync::atomic::Ordering;
@@ -227,23 +228,11 @@ impl PipelineStage for TransformationStage {
     }
 }
 
-// Stage 3: Validation (Deduplication & Sequential Echo)
+// Stage 3: Deduplicate history independently of the ordered copy queue.
 pub struct ValidationStage;
 impl PipelineStage for ValidationStage {
     fn process(&self, ctx: &mut PipelineContext) {
         let settings = ctx.app_handle.state::<SettingsState>();
-
-        // Sequential Echo Check
-        if settings.sequential_mode.load(Ordering::Relaxed) {
-            let entry = ctx.entry.as_ref().unwrap();
-            let queue_state = ctx.app_handle.state::<PasteQueue>();
-            let queue = queue_state.0.lock().unwrap();
-            if queue.last_action_was_paste && queue.last_pasted_content.as_deref() == Some(&entry.content) {
-                crate::info!("Ignoring echo paste from queue");
-                ctx.should_stop = true;
-                return;
-            }
-        }
 
         // Deduplication
         if settings.deduplicate.load(Ordering::Relaxed) {
@@ -366,7 +355,10 @@ impl PipelineStage for PersistenceStage {
             if let Ok(id) = db_state.repo.save_with_conn(&conn, entry, Some(&data_dir)) {
                 entry.id = id;
                 if let Ok(deleted_ids) = db_state.repo.enforce_limit_with_conn(&conn, Some(&data_dir)) {
-                    for rid in deleted_ids { let _ = ctx.app_handle.emit("clipboard-removed", rid); }
+                for rid in deleted_ids {
+                    paste_queue::remove(&ctx.app_handle, rid);
+                    let _ = ctx.app_handle.emit("clipboard-removed", rid);
+                }
                 }
             }
         } else {
@@ -382,6 +374,9 @@ impl PipelineStage for PersistenceStage {
                         let preserved_pinned_order = existing.pinned_order;
                         let preserved_use_count = existing.use_count;
 
+                        if existing.content != entry.content {
+                            session_history.forget_ocr(reuse_id);
+                        }
                         existing.content_type = entry.content_type.clone();
                         existing.content = entry.content.clone();
                         existing.html_content = entry.html_content.clone();
@@ -415,6 +410,8 @@ impl PipelineStage for PersistenceStage {
             session.push_back(entry.clone());
             if session.len() > 500 {
                 if let Some(removed) = session.pop_front() {
+                    session_history.forget_ocr(removed.id);
+                    paste_queue::remove(&ctx.app_handle, removed.id);
                     let _ = ctx.app_handle.emit("clipboard-removed", removed.id);
                 }
             }
@@ -438,27 +435,21 @@ impl PipelineStage for DistributionStage {
             pending.retain(|id| *id != entry.id);
             if !pending.is_empty() {
                 let unique: std::collections::HashSet<i64> = pending.into_iter().collect();
+                let session_history = ctx.app_handle.state::<SessionHistory>();
                 {
-                    let session_history = ctx.app_handle.state::<SessionHistory>();
                     let mut session = session_history.0.lock().unwrap();
                     session.retain(|item| !unique.contains(&item.id));
                 }
                 for rid in unique {
+                    session_history.forget_ocr(rid);
+                    paste_queue::remap(&ctx.app_handle, rid, entry.id);
                     let _ = ctx.app_handle.emit("clipboard-removed", rid);
                 }
             }
         }
 
-        // Sequential Queue updates
         if settings.sequential_mode.load(Ordering::Relaxed) {
-            let queue_state = ctx.app_handle.state::<PasteQueue>();
-            let mut queue = queue_state.0.lock().unwrap();
-            if queue.last_action_was_paste {
-                queue.items.clear();
-                queue.last_action_was_paste = false;
-                queue.last_pasted_content = None;
-            }
-            queue.items.push_back(entry.id);
+            paste_queue::append(&ctx.app_handle, entry.id);
         }
 
         // Sound
@@ -468,5 +459,8 @@ impl PipelineStage for DistributionStage {
 
         // Notify
         let _ = ctx.app_handle.emit("clipboard-updated", truncate_entry_for_ui(entry.clone()));
+        if entry.content_type == "image" && !entry.is_external {
+            crate::services::image_ocr::enqueue(&ctx.app_handle, entry.id);
+        }
     }
 }

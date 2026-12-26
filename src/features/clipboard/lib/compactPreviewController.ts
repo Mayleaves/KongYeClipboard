@@ -12,6 +12,7 @@ import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Locale } from "../../../shared/types";
 
 export type CompactPreviewPayload = {
+    entryId?: number;
     contentType: string;
     content: string;
     preview?: string;
@@ -102,8 +103,8 @@ export const computePreviewPlacement = (
     const maxX = area.right - margin;
     const maxY = area.bottom - margin;
 
-    const clampX = (x: number) => clamp(x, minX, maxX);
-    const clampY = (y: number) => clamp(y, minY, maxY);
+    const clampX = (x: number) => clamp(x, minX, Math.max(minX, maxX - preview.width));
+    const clampY = (y: number) => clamp(y, minY, Math.max(minY, maxY - preview.height));
     const fits = (x: number, y: number) =>
         x >= minX && y >= minY && x + preview.width <= maxX && y + preview.height <= maxY;
 
@@ -174,6 +175,20 @@ class CompactPreviewController {
     private readyRequestId = 0;
     private readyWaiters = new Map<number, { resolve: (size: { width: number; height: number } | null) => void }>();
     private fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    private leaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+    keepOpen(owner?: string) {
+        if (owner && owner !== this.owner) return;
+        if (this.leaveTimer) clearTimeout(this.leaveTimer);
+        this.leaveTimer = null;
+    }
+
+    // Allow crossing the gap to scroll the preview or copy recognized text.
+    leave(owner?: string) {
+        if (!this.pending || (owner && owner !== this.owner)) return;
+        this.keepOpen();
+        this.leaveTimer = setTimeout(() => void this.hide(owner), 220);
+    }
 
     private setIgnoreBlur(ignore: boolean) {
         if (this.ignoreBlurActive === ignore) return;
@@ -204,6 +219,11 @@ class CompactPreviewController {
                     this.acceptSize(payload.requestId, { width: payload.width, height: payload.height });
                 });
                 unlisteners.push(offReady);
+                unlisteners.push(await listen<{ id: number; inside: boolean }>("compact-preview-pointer", ({ payload }) => {
+                    if (payload.id !== this.readyRequestId) return;
+                    if (payload.inside) this.keepOpen();
+                    else this.leave();
+                }));
             } catch {
                 // Ignore listener failures; the controller falls back to the legacy event below.
             }
@@ -285,7 +305,7 @@ class CompactPreviewController {
             this.window = existing;
             this.mounted = true;
             this.mountedPromise = Promise.resolve(true);
-            try { await existing.setIgnoreCursorEvents(true); } catch {}
+            try { await existing.setIgnoreCursorEvents(false); } catch {}
             try { await existing.setAlwaysOnTop(true); } catch {}
             await this.armDestroyedReset(existing);
             return existing;
@@ -359,7 +379,7 @@ class CompactPreviewController {
                 }
 
                 try { await previewWindow.setSize(new PhysicalSize(1, 1)); } catch {}
-                try { await previewWindow.setIgnoreCursorEvents(true); } catch {}
+                try { await previewWindow.setIgnoreCursorEvents(false); } catch {}
                 try { await previewWindow.setAlwaysOnTop(true); } catch {}
                 await this.armDestroyedReset(previewWindow);
                 return previewWindow;
@@ -478,7 +498,11 @@ class CompactPreviewController {
             right: rawWorkArea.position.x + rawWorkArea.size.width,
             bottom: rawWorkArea.position.y + rawWorkArea.size.height
         };
-        const target = computePreviewPlacement(anchorRect, size, area, gap, margin);
+        const bounded = {
+            width: Math.min(size.width, Math.max(1, area.width - margin * 2)),
+            height: Math.min(size.height, Math.max(1, area.height - margin * 2))
+        };
+        const target = computePreviewPlacement(anchorRect, bounded, area, gap, margin);
 
         this.setIgnoreBlur(true);
         try {
@@ -495,7 +519,7 @@ class CompactPreviewController {
                 await this.hideIfPanelHidden();
                 return;
             }
-            try { await previewWindow.setSize(new PhysicalSize(size.width, size.height)); } catch {}
+            try { await previewWindow.setSize(new PhysicalSize(bounded.width, bounded.height)); } catch {}
             if (generation !== this.generation || !this.pending) {
                 this.setIgnoreBlur(false);
                 await this.hideIfPanelHidden();
@@ -503,6 +527,7 @@ class CompactPreviewController {
             }
             // 关键:每次显示后无条件抬升,否则会被主面板(每次显示都抢先置顶)压住
             await raisePreviewWindowTopmost();
+            this.setIgnoreBlur(false);
         } catch (err) {
             this.setIgnoreBlur(false);
             throw err;
@@ -544,6 +569,8 @@ class CompactPreviewController {
     }
 
     async show(anchor: CompactPreviewAnchor, payload: CompactPreviewPayload, owner?: string): Promise<void> {
+        this.keepOpen();
+        if (this.fallbackTimer) clearTimeout(this.fallbackTimer);
         const generation = ++this.generation;
         const requestId = ++this.requestSeq;
         this.pending = { anchor, generation };
@@ -569,11 +596,15 @@ class CompactPreviewController {
         const monitor = await this.findAnchorMonitor(anchorRect);
         const rawWorkArea = monitor?.workArea ?? monitor;
         const boundsPayload: Partial<CompactPreviewPayload> = {};
+        if (generation !== this.generation || !this.pending) return;
         if (rawWorkArea) {
-            const maxWidth = Math.max(320, Math.min(560, Math.floor((rawWorkArea.size.width / scale) * 0.6)));
-            const maxHeight = Math.max(240, Math.min(560, Math.floor((rawWorkArea.size.height / scale) * 0.6)));
+            const targetScale = monitor?.scaleFactor ?? scale;
+            const maxWidth = Math.max(280, Math.min(560, Math.floor((rawWorkArea.size.width / targetScale) * 0.6)));
+            const maxHeight = Math.max(240, Math.min(620, Math.floor((rawWorkArea.size.height / targetScale) * 0.8)));
             const mediaMaxWidth = Math.max(260, Math.min(520, maxWidth));
-            const mediaMaxHeight = Math.max(200, Math.min(360, maxHeight - 120));
+            const mediaMaxHeight = payload.contentType === "image"
+                ? Math.max(64, Math.min(420, maxHeight - 168))
+                : Math.max(120, Math.min(360, maxHeight - 80));
             const minWidth = Math.max(280, Math.min(360, Math.floor(maxWidth * 0.7)));
             Object.assign(boundsPayload, {
                 maxWidth,
@@ -603,6 +634,7 @@ class CompactPreviewController {
         }
 
         const size = emitOk ? await sizePromise : null;
+        if (generation !== this.generation || !this.pending) return;
         if (this.fallbackTimer) {
             clearTimeout(this.fallbackTimer);
             this.fallbackTimer = null;
@@ -665,7 +697,8 @@ class CompactPreviewController {
 
     async hide(owner?: string): Promise<void> {
         // 归属保护:虚拟列表 unmount / 相邻条目 leave 时,不要把别的条目正在展示的预览关掉
-        if (owner && this.owner && this.owner !== owner) return;
+        if (owner && this.owner !== owner) return;
+        this.keepOpen();
         this.owner = null;
         this.generation++;
         this.pending = null;
@@ -682,6 +715,7 @@ class CompactPreviewController {
         const previewWindow = this.window;
         if (!previewWindow) return;
         try {
+            void previewWindow.emitTo(PREVIEW_WINDOW_LABEL, "compact-preview-clear", this.readyRequestId).catch(() => {});
             await previewWindow.hide();
         } catch {
             // The window may already be gone; the next show will recreate it.

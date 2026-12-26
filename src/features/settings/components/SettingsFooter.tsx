@@ -2,6 +2,10 @@ import { Github, RotateCcw } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { UpdateModalData } from "../types";
 
+const repository = "Mayleaves/KongYeClipboard";
+const repositoryUrl = `https://github.com/${repository}`;
+const latestReleaseApi = `https://api.github.com/repos/${repository}/releases/latest`;
+
 interface SettingsFooterProps {
     t: (key: string) => string;
     appVersion: string;
@@ -71,20 +75,27 @@ const SettingsFooter = ({
                 justifyContent: 'center',
                 gap: '8px'
             }}>
-                <span>winpaste {appVersion ? `v${appVersion}` : ""}</span>
+                <span>{t('app_name')} {appVersion ? `v${appVersion}` : ""}</span>
                 <button
                     onClick={async () => {
                         if (updateStatus) return;
                         setUpdateStatus(t('checking'));
                         try {
                             // Fetch latest release info directly from GitHub API
-                            const response = await fetch('https://api.github.com/repos/eq1024/WinPaste/releases/latest');
+                            const response = await fetch(latestReleaseApi);
                             
                             if (response.status === 403 || response.status === 429) {
                                 // GitHub API Rate Limit exceeded
                                 console.warn('GitHub API rate limit exceeded, opening browser instead');
                                 setUpdateStatus('');
-                                openUrl('https://github.com/eq1024/WinPaste/releases/latest');
+                                openUrl(`${repositoryUrl}/releases/latest`);
+                                return;
+                            }
+
+                            // GitHub returns 404 until the fork publishes its first release.
+                            if (response.status === 404) {
+                                setUpdateStatus(t('no_release_found'));
+                                setTimeout(() => setUpdateStatus(''), 3000);
                                 return;
                             }
 
@@ -109,14 +120,18 @@ const SettingsFooter = ({
                                 setUpdateStatus('');
                                 // Use release body as release notes
                                 const notes = data.body || t('no_release_notes');
-                                // Find the first .exe asset for Windows installer
-                                const exeAsset = data.assets?.find((a: any) => a.name.toLowerCase().endsWith('.exe'));
-                                const downloadUrl = exeAsset ? exeAsset.browser_download_url : data.html_url;
+                                // Only offer the installer here, irrespective of release asset order.
+                                const exeAsset = data.assets?.find((a: { name: string }) => /-setup\.exe$/i.test(a.name));
+                                if (!exeAsset?.browser_download_url || !/^sha256:[a-f0-9]{64}$/i.test(exeAsset.digest ?? '')) {
+                                    await openUrl(`${repositoryUrl}/releases/latest`);
+                                    return;
+                                }
 
                                 setUpdateModalData({
                                     version: remoteVersion,
                                     notes: notes,
-                                    downloadUrl: downloadUrl
+                                    downloadUrl: exeAsset.browser_download_url,
+                                    digest: exeAsset.digest
                                 });
                             } else {
                                 setUpdateStatus(t('up_to_date'));
@@ -163,7 +178,7 @@ const SettingsFooter = ({
                 flexWrap: 'wrap'
             }}>
                 <button
-                    onClick={() => openUrl('https://github.com/eq1024/WinPaste')}
+                    onClick={() => openUrl(repositoryUrl)}
                     style={{
                         fontSize: '11px',
                         color: 'var(--accent-color)',

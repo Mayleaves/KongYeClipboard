@@ -4,26 +4,27 @@ use crate::infrastructure::repository::settings_repo::SettingsRepository;
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Manager, State};
 use crate::error::{AppResult, AppError};
-use crate::app::hooks::is_win_v_hotkey;
+use super::hotkey_cmd::{
+    check_sequential_conflict, refresh_hotkeys, set_fullscreen_policy,
+    sync_fullscreen_hotkeys, update_sequential_binding,
+};
 
 #[tauri::command]
-pub fn set_sequential_mode(app_handle: AppHandle, state: State<'_, crate::app_state::SettingsState>, enabled: bool) {
-    state.sequential_mode.store(enabled, Ordering::Relaxed);
+pub fn set_sequential_mode(
+    app_handle: AppHandle,
+    state: State<'_, SettingsState>,
+    enabled: bool,
+) -> AppResult<()> {
+    let hotkey = state.sequential_paste_hotkey.lock().unwrap().clone();
     let db_state = app_handle.state::<DbState>();
-    let _ = db_state.settings_repo.set("app.sequential_mode", &enabled.to_string());
-
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
-    let seq_hotkey = state.sequential_paste_hotkey.lock().unwrap().clone();
-    if !seq_hotkey.is_empty() {
-        let normalized = seq_hotkey.replace("Win", "Super");
-        if let Ok(shortcut) = normalized.parse::<Shortcut>() {
-            if enabled {
-                let _ = app_handle.global_shortcut().register(shortcut);
-            } else {
-                let _ = app_handle.global_shortcut().unregister(shortcut);
-            }
-        }
+    update_sequential_binding(&app_handle, &state, enabled.then_some(hotkey.as_str()), enabled, || {
+        db_state.settings_repo.set("app.sequential_mode", &enabled.to_string()).map_err(AppError::from)
+    })?;
+    state.sequential_mode.store(enabled, Ordering::Relaxed);
+    if !enabled {
+        crate::services::paste_queue::clear(&app_handle);
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -32,37 +33,14 @@ pub fn set_sequential_hotkey(
     state: State<'_, SettingsState>,
     hotkey: String,
 ) -> AppResult<()> {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
-
-    let _ = app_handle.global_shortcut().unregister_all();
-
-    if let Ok(mut guard) = state.sequential_paste_hotkey.lock() {
-        *guard = hotkey.clone();
-    }
-
-    if state.sequential_mode.load(std::sync::atomic::Ordering::Relaxed) {
-        let normalized = hotkey.replace("Win", "Super");
-        if let Ok(shortcut) = normalized.parse::<Shortcut>() {
-            let _ = app_handle.global_shortcut().register(shortcut);
-        }
-    }
-
-    let main_hotkey = {
-        let db_state = app_handle.state::<DbState>();
-        db_state.settings_repo.get("app.hotkey")
-            .unwrap_or(Some("Win+V".to_string()))
-            .unwrap_or("Win+V".to_string())
-    };
-
-    if !is_win_v_hotkey(&main_hotkey) {
-        let main_normalized = main_hotkey.replace("Win", "Super");
-        if let Ok(shortcut) = main_normalized.parse::<Shortcut>() {
-            let _ = app_handle.global_shortcut().register(shortcut);
-        }
-    }
-
+    let enabled = state.sequential_mode.load(Ordering::Relaxed);
+    let hotkey = hotkey.trim();
     let db_state = app_handle.state::<DbState>();
-    db_state.settings_repo.set("app.sequential_hotkey", &hotkey).map_err(AppError::from)
+    update_sequential_binding(&app_handle, &state, Some(hotkey), enabled, || {
+        db_state.settings_repo.set("app.sequential_hotkey", hotkey).map_err(AppError::from)
+    })?;
+    *state.sequential_paste_hotkey.lock().unwrap() = hotkey.to_owned();
+    Ok(())
 }
 
 #[tauri::command]
@@ -71,41 +49,9 @@ pub fn set_rich_paste_hotkey(
     state: State<'_, SettingsState>,
     hotkey: String,
 ) -> AppResult<()> {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
-
-    let _ = app_handle.global_shortcut().unregister_all();
-
-    if let Ok(mut guard) = state.rich_paste_hotkey.lock() {
-        *guard = hotkey.clone();
-    }
-
-    let normalized = hotkey.replace("Win", "Super");
-    if let Ok(shortcut) = normalized.parse::<Shortcut>() {
-        let _ = app_handle.global_shortcut().register(shortcut);
-    }
-
-    let main_hotkey = {
-        let db_state = app_handle.state::<DbState>();
-        db_state.settings_repo.get("app.hotkey")
-            .unwrap_or(Some("Alt+C".to_string()))
-            .unwrap_or("Alt+C".to_string())
-    };
-
-    if !is_win_v_hotkey(&main_hotkey) {
-        let main_normalized = main_hotkey.replace("Win", "Super");
-        if let Ok(shortcut) = main_normalized.parse::<Shortcut>() {
-            let _ = app_handle.global_shortcut().register(shortcut);
-        }
-    }
-
-    let seq_hotkey = state.sequential_paste_hotkey.lock().unwrap().clone();
-    if !seq_hotkey.is_empty() && state.sequential_mode.load(Ordering::Relaxed) {
-        let seq_normalized = seq_hotkey.replace("Win", "Super");
-        if let Ok(shortcut) = seq_normalized.parse::<Shortcut>() {
-            let _ = app_handle.global_shortcut().register(shortcut);
-        }
-    }
-
+    check_sequential_conflict(&state, &hotkey)?;
+    *state.rich_paste_hotkey.lock().unwrap() = hotkey.clone();
+    let _ = refresh_hotkeys(&app_handle);
     let db_state = app_handle.state::<DbState>();
     db_state.settings_repo.set("app.rich_paste_hotkey", &hotkey).map_err(AppError::from)
 }
@@ -116,51 +62,9 @@ pub fn set_search_hotkey(
     state: State<'_, SettingsState>,
     hotkey: String,
 ) -> AppResult<()> {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
-
-    let _ = app_handle.global_shortcut().unregister_all();
-
-    if let Ok(mut guard) = state.search_hotkey.lock() {
-        *guard = hotkey.clone();
-    }
-
-    if !hotkey.is_empty() {
-        let normalized = hotkey.replace("Win", "Super");
-        if let Ok(shortcut) = normalized.parse::<Shortcut>() {
-            let _ = app_handle.global_shortcut().register(shortcut);
-        }
-    }
-
-    let main_hotkey = {
-        let db_state = app_handle.state::<DbState>();
-        db_state.settings_repo.get("app.hotkey")
-            .unwrap_or(Some("Alt+C".to_string()))
-            .unwrap_or("Alt+C".to_string())
-    };
-
-    if !is_win_v_hotkey(&main_hotkey) {
-        let main_normalized = main_hotkey.replace("Win", "Super");
-        if let Ok(shortcut) = main_normalized.parse::<Shortcut>() {
-            let _ = app_handle.global_shortcut().register(shortcut);
-        }
-    }
-
-    let seq_hotkey = state.sequential_paste_hotkey.lock().unwrap().clone();
-    if !seq_hotkey.is_empty() && state.sequential_mode.load(Ordering::Relaxed) {
-        let seq_normalized = seq_hotkey.replace("Win", "Super");
-        if let Ok(shortcut) = seq_normalized.parse::<Shortcut>() {
-            let _ = app_handle.global_shortcut().register(shortcut);
-        }
-    }
-
-    let rich_hotkey = state.rich_paste_hotkey.lock().unwrap().clone();
-    if !rich_hotkey.is_empty() {
-        let rich_normalized = rich_hotkey.replace("Win", "Super");
-        if let Ok(shortcut) = rich_normalized.parse::<Shortcut>() {
-            let _ = app_handle.global_shortcut().register(shortcut);
-        }
-    }
-
+    check_sequential_conflict(&state, &hotkey)?;
+    *state.search_hotkey.lock().unwrap() = hotkey.clone();
+    let _ = refresh_hotkeys(&app_handle);
     let db_state = app_handle.state::<DbState>();
     db_state.settings_repo.set("app.search_hotkey", &hotkey).map_err(AppError::from)
 }
@@ -174,17 +78,30 @@ pub fn set_deduplication(app_handle: AppHandle, state: State<'_, crate::app_stat
 
 #[tauri::command]
 pub fn save_setting(
+    app_handle: AppHandle,
     db_state: State<'_, DbState>,
     settings_state: State<'_, crate::app_state::SettingsState>,
     key: String,
     value: String,
 ) -> AppResult<()> {
     match key.as_str() {
+        "app.disable_hotkeys_fullscreen" => {
+            db_state.settings_repo.set(&key, &value).map_err(AppError::from)?;
+            set_fullscreen_policy(value == "true");
+            sync_fullscreen_hotkeys();
+            return Ok(());
+        },
         "app.arrow_key_selection" => {
             settings_state.arrow_key_selection.store(value == "true", Ordering::Relaxed);
         },
         "app.sequential_mode" => {
-            settings_state.sequential_mode.store(value == "true", Ordering::Relaxed);
+            return set_sequential_mode(app_handle, settings_state, value == "true");
+        },
+        "app.sequential_hotkey" => {
+            return set_sequential_hotkey(app_handle, settings_state, value);
+        },
+        "app.hotkey" | "app.search_hotkey" | "app.rich_paste_hotkey" => {
+            check_sequential_conflict(&settings_state, &value)?;
         },
         "app.quick_paste_enabled" => {
             settings_state.quick_paste_enabled.store(value == "true", Ordering::Relaxed);
@@ -200,6 +117,16 @@ pub fn save_setting(
         },
         "app.capture_files" => {
             settings_state.capture_files.store(value != "false", Ordering::Relaxed);
+        },
+        "app.clean_link_tracking" | "app.merge_pdf_lines" => {
+            db_state.settings_repo.set(&key, &value).map_err(AppError::from)?;
+            let flag = if key == "app.clean_link_tracking" {
+                &settings_state.clean_link_tracking
+            } else {
+                &settings_state.merge_pdf_lines
+            };
+            flag.store(value != "false", Ordering::Relaxed);
+            return Ok(());
         },
         "app.capture_rich_text" => {
             settings_state.capture_rich_text.store(value == "true", Ordering::Relaxed);
@@ -233,7 +160,11 @@ pub fn save_setting(
         _ => {}
     }
 
-    db_state.settings_repo.set(&key, &value).map_err(AppError::from)
+    db_state.settings_repo.set(&key, &value).map_err(AppError::from)?;
+    if key == "app.language" {
+        crate::services::image_ocr::refresh_index(&app_handle);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -384,7 +315,6 @@ pub fn reset_settings(
     settings_state: State<'_, crate::app_state::SettingsState>,
 ) -> AppResult<()> {
     use crate::database::{seed_defaults};
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
     state.settings_repo.clear().map_err(AppError::from)?;
     {
@@ -405,27 +335,19 @@ pub fn reset_settings(
     let paste_method = state.settings_repo.get("app.paste_method").unwrap_or(Some("shift_insert".to_string())).unwrap_or("shift_insert".to_string());
     { let mut guard = settings_state.paste_method.lock().unwrap(); *guard = paste_method; }
 
+    settings_state.persistent.store(true, Ordering::Relaxed);
+    settings_state.sequential_mode.store(false, Ordering::Relaxed);
+    settings_state.clean_link_tracking.store(true, Ordering::Relaxed);
+    settings_state.merge_pdf_lines.store(true, Ordering::Relaxed);
+    crate::services::paste_queue::clear(&app);
     { let mut guard = settings_state.main_hotkey.lock().unwrap(); *guard = main_hotkey.clone(); }
     { let mut guard = settings_state.sequential_paste_hotkey.lock().unwrap(); *guard = seq_hotkey.clone(); }
     { let mut guard = settings_state.rich_paste_hotkey.lock().unwrap(); *guard = rich_hotkey.clone(); }
     { let mut guard = settings_state.search_hotkey.lock().unwrap(); *guard = search_hotkey.clone(); }
     { let mut guard = crate::global_state::HOTKEY_STRING.lock().unwrap(); *guard = main_hotkey.clone(); }
 
-    let _ = app.global_shortcut().unregister_all();
-
-    if !main_hotkey.is_empty() && !is_win_v_hotkey(&main_hotkey) {
-        if let Ok(shortcut) = main_hotkey.replace("Win", "Super").parse::<Shortcut>() { let _ = app.global_shortcut().register(shortcut); }
-    }
-    let seq_mode = settings_state.sequential_mode.load(Ordering::Relaxed);
-    if seq_mode && !seq_hotkey.is_empty() {
-        if let Ok(shortcut) = seq_hotkey.replace("Win", "Super").parse::<Shortcut>() { let _ = app.global_shortcut().register(shortcut); }
-    }
-    if !rich_hotkey.is_empty() {
-        if let Ok(shortcut) = rich_hotkey.replace("Win", "Super").parse::<Shortcut>() { let _ = app.global_shortcut().register(shortcut); }
-    }
-    if !search_hotkey.is_empty() {
-        if let Ok(shortcut) = search_hotkey.replace("Win", "Super").parse::<Shortcut>() { let _ = app.global_shortcut().register(shortcut); }
-    }
+    set_fullscreen_policy(false);
+    let _ = refresh_hotkeys(&app);
 
     Ok(())
 }

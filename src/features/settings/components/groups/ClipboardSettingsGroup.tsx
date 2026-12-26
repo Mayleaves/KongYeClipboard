@@ -79,7 +79,6 @@ interface ClipboardSettingsGroupProps {
 }
 
 const ClipboardSettingsGroup = (props: ClipboardSettingsGroupProps) => {
-    // const sequentialHotkeyParts = props.sequentialHotkey ? props.sequentialHotkey.split('+') : [];
     // const searchHotkeyParts = props.searchHotkey ? props.searchHotkey.split('+') : [];
     const [persistentLimitDraft, setPersistentLimitDraft] = useState(
         props.persistentLimit.toString()
@@ -211,6 +210,25 @@ const ClipboardSettingsGroup = (props: ClipboardSettingsGroupProps) => {
                             <div className="toggle"><div className="left" /><div className="right" /></div>
                         </label>
                     </div>
+                    {['clean_link_tracking', 'merge_pdf_lines'].map(setting => (
+                        <div className="setting-item copy-cleanup" key={setting}>
+                            <props.LabelWithHint
+                                label={props.t(setting)}
+                                hint={props.t(`${setting}_hint`)}
+                                hintKey={setting}
+                            />
+                            <label className="switch">
+                                <input
+                                    className="cb"
+                                    type="checkbox"
+                                    aria-label={props.t(setting)}
+                                    checked={props.appSettings[`app.${setting}`] !== 'false'}
+                                    onChange={(e) => props.saveAppSetting(setting, String(e.target.checked))}
+                                />
+                                <div className="toggle"><div className="left" /><div className="right" /></div>
+                            </label>
+                        </div>
+                    ))}
                     <div className="setting-item">
                         <div className="item-label-group">
                             <span className="item-label">{props.t('capture_files')}</span>
@@ -432,17 +450,14 @@ const ClipboardSettingsGroup = (props: ClipboardSettingsGroupProps) => {
                                 className="cb"
                                 type="checkbox"
                                 checked={props.sequentialMode}
-                                onChange={(e) => {
-                                    const val = e.target.checked;
-                                    props.setSequentialModeState(val);
-                                    props.saveAppSetting('sequential_mode', String(val));
-                                }}
+                                aria-label={props.t('sequential_paste_mode')}
+                                onChange={(e) => props.setSequentialModeState(e.target.checked)}
                             />
                             <div className="toggle"><div className="left" /><div className="right" /></div>
                         </label>
                     </div>
 
-                    <div className="setting-item" style={{ opacity: props.sequentialMode ? 1 : 0.5, pointerEvents: props.sequentialMode ? 'auto' : 'none' }}>
+                    <div className="setting-item">
                         <div className="item-label-group">
                             <span className="item-label">{props.t('sequential_paste_hotkey_label')}</span>
                             <span className="hint">
@@ -741,6 +756,24 @@ const ClipboardSettingsGroup = (props: ClipboardSettingsGroupProps) => {
                                         props.setRegistryWinVEnabled(!enabled); // 操作失败，回退开关状态
                                     }
                                 }}
+                            />
+                            <div className="toggle"><div className="left" /><div className="right" /></div>
+                        </label>
+                    </div>
+
+                    <div className="setting-item">
+                        <props.LabelWithHint
+                            label={props.t('disable_hotkeys_fullscreen')}
+                            hint={props.t('disable_hotkeys_fullscreen_hint')}
+                            hintKey="disable_hotkeys_fullscreen"
+                        />
+                        <label className="switch">
+                            <input
+                                className="cb"
+                                type="checkbox"
+                                aria-label={props.t('disable_hotkeys_fullscreen')}
+                                checked={props.appSettings['app.disable_hotkeys_fullscreen'] === 'true'}
+                                onChange={(e) => props.saveAppSetting('disable_hotkeys_fullscreen', String(e.target.checked))}
                             />
                             <div className="toggle"><div className="left" /><div className="right" /></div>
                         </label>

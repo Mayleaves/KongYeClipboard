@@ -16,6 +16,9 @@ use crate::global_state::*;
 use crate::app::setup;
 use tauri::Emitter;
 
+// User-facing Windows names are independent of the Cargo binary and app ID.
+pub(crate) const APP_DISPLAY_NAME: &str = "空叶剪切板";
+
 fn main() {
     let _ = dotenvy::dotenv();
 
@@ -70,6 +73,8 @@ fn main() {
             
             services::content_handler::open_content,
             services::clipboard_ops::copy_to_clipboard,
+            services::clipboard_drag::start_clipboard_drag,
+            services::image_ocr::get_image_ocr,
             services::clipboard_ops::paste_latest_rich,
             
             app::commands::get_clipboard_history,

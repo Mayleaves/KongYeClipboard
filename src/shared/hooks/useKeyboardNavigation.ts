@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import type { Dispatch, SetStateAction } from "react";
 import type { ClipboardEntry } from "../types";
 import { useHistoryStore } from "../store/historyStore";
+import { useUIStore } from "../store/uiStore";
 
 interface UseKeyboardNavigationOptions {
   filteredHistory: ClipboardEntry[];
@@ -84,6 +85,11 @@ export const useKeyboardNavigation = ({
     // 监听 Rust 全局键盘钩子发送的导航事件
     const unlistenNav = listen<string>("navigation-action", (e) => {
       const action = e.payload;
+      const ui = useUIStore.getState();
+      if (ui.ocrEntryId !== null) {
+        if (action === "escape") ui.setOcrEntryId(null);
+        return;
+      }
 
       // 如果有任何浮层/设置处于打开状态，只处理 escape 以关闭窗口
       if (
@@ -218,7 +224,10 @@ export const useKeyboardNavigation = ({
     };
 
     const unlistenBlur = listen("tauri://blur", handleReset);
-    const unlistenHidden = listen("window-hidden", handleReset);
+    const unlistenHidden = listen("window-hidden", () => {
+      useUIStore.getState().setOcrEntryId(null);
+      handleReset();
+    });
 
     return () => {
       unlistenNav.then(fn => fn()).catch(console.error);
@@ -229,6 +238,11 @@ export const useKeyboardNavigation = ({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const ui = useUIStore.getState();
+      if (ui.ocrEntryId !== null) {
+        if (e.key === "Escape") ui.setOcrEntryId(null);
+        return;
+      }
       const activeEl = document.activeElement;
       const isInputFocused = activeEl?.tagName === "INPUT" || activeEl?.tagName === "TEXTAREA" || activeEl?.tagName === "SELECT";
       const isSearchInputFocused = activeEl === searchInputRef.current;

@@ -51,10 +51,8 @@ impl ClipboardEntry {
     ///
     /// Base64 images (`data:` URLs) must NEVER match a search: their payload is
     /// multi-MB and lowercasing it on every keystroke caused the freeze / 2GB
-    /// memory spike. Only entries with a local address source participate
-    /// through that address: an image copied from a folder matches by its
-    /// `source_file_path` (e.g. searching "xx" finds an image from "xx1"),
-    /// while screenshots (no path) are unsearchable. Other content is capped
+    /// memory spike. Embedded images participate through the source path
+    /// here and through the separate OCR index. Other content is capped
     /// so a search never lowercases hundreds of MB.
     pub fn searchable_text(&self) -> String {
         // SQLite's `substr(ch.content, 1, 100000)` counts CHARACTERS, but this
@@ -65,7 +63,7 @@ impl ClipboardEntry {
         // silently drop an entry the query legitimately returned.
         const MAX_SEARCHABLE_BYTES: usize = 400_000;
 
-        if starts_with_ci(&self.content, "data:") {
+        if starts_with_ci(&self.content, "data:") || (self.content_type == "image" && self.content.is_empty()) {
             return self.source_file_path.clone().unwrap_or_default();
         }
         if self.content.len() > MAX_SEARCHABLE_BYTES {

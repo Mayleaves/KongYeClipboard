@@ -41,6 +41,7 @@ import { useScrollToSelection } from "./shared/hooks/useScrollToSelection";
 import { useClipboardItemRenderer } from "./shared/hooks/useClipboardItemRenderer";
 import { useOverlays } from "./shared/hooks/useOverlays";
 import { compactPreviewController } from "./features/clipboard/lib/compactPreviewController";
+import ImagePreviewText from "./features/clipboard/components/ImagePreviewText";
 import { StickyManager } from "./features/sticky/StickyManager";
 import { storeRecentThumb } from "./shared/lib/thumbnailCache";
 import type { ClipboardEntry } from "./shared/types";
@@ -97,6 +98,8 @@ const App = () => {
   const settingsState = useSettingsStore();
   const historyState = useHistoryStore();
   const uiState = useUIStore();
+  const { ocrEntryId, setOcrEntryId } = uiState;
+  const closeOcr = useCallback(() => setOcrEntryId(null), [setOcrEntryId]);
 
   const {
     language,
@@ -541,6 +544,7 @@ const App = () => {
   const {
     checkHotkeyConflict,
     updateHotkey,
+    updateSequentialMode,
     updateSequentialHotkey,
     updateRichPasteHotkey,
     updateSearchHotkey
@@ -554,6 +558,7 @@ const App = () => {
       searchHotkey,
       setSearchHotkey: setSearchHotkey as any,
       sequentialMode,
+      setSequentialModeState: settingsState.setSequentialModeState,
       isRecording,
       setIsRecording: setIsRecording as any,
       isRecordingSequential,
@@ -685,6 +690,7 @@ const App = () => {
       ...settingsState,
       ...historyState,
       ...uiState,
+      setSequentialModeState: updateSequentialMode,
       onToggleSticky: (enabled: boolean) => {
         settingsState.setStickyEnabled(enabled);
         invoke("save_setting", { key: "app.sticky_enabled", value: String(enabled) });
@@ -699,6 +705,8 @@ const App = () => {
         searchInputRef={searchInputRef}
         allTags={allTags}
         clearHistory={clearHistory}
+        onSequentialModeChange={updateSequentialMode}
+        pushToast={pushToast}
       />
 
       <main
@@ -726,6 +734,14 @@ const App = () => {
       </main>
 
       <ToastContainer toasts={toasts} />
+
+      {ocrEntryId !== null && (
+        <div className="modal-overlay ocr-dialog" role="dialog" aria-modal="true"
+          aria-label={t("recognize_image")}
+          onMouseDown={e => { if (e.target === e.currentTarget) closeOcr(); }}>
+          <ImagePreviewText key={ocrEntryId} id={ocrEntryId} t={t} onClose={closeOcr} />
+        </div>
+      )}
 
       <ConfirmDialog
         open={confirmDialog.show}
