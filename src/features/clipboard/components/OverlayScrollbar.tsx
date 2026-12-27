@@ -4,9 +4,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
  * OverlayScrollbar
  *
  * 一个不占布局空间的覆盖式滚动条（OverlayScrollbars 风格），
- * 用于 react-virtuoso 的词条列表。它不接管滚动，只被动同步
- * `scroller` 的 scrollTop / scrollHeight / clientHeight，
- * 因此与虚拟化逻辑完全解耦。
+ * 用于 react-virtuoso 的词条列表。所有交互都滚动实际的 scroller，
+ * 滑块位置由 scroller 的滚动事件同步。
  */
 
 const THUMB_MIN_HEIGHT = 24;
@@ -126,15 +125,29 @@ export const OverlayScrollbar: React.FC<OverlayScrollbarProps> = ({
       scheduleHide(LEAVE_HIDE_DELAY_MS);
     };
 
+    // 轨道与列表是兄弟节点。滑块上的滚轮会冒泡到轨道，但不会滚动列表。
+    // 保留冒泡，让主面板仍能在顶部上滚时展开搜索框。
+    const track = trackRef.current;
+    const handleWheel = (event: WheelEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || dragStateRef.current) return;
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 :
+        event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? scroller.clientHeight : 1;
+      if (!event.deltaY) return;
+      event.preventDefault();
+      scroller.scrollTop += event.deltaY * unit;
+    };
+
+    track?.addEventListener("wheel", handleWheel, { passive: false });
     scroller.addEventListener("scroll", handleScroll);
     scroller.addEventListener("mouseenter", handleMouseEnter);
     scroller.addEventListener("mouseleave", handleMouseLeave);
 
     const ro = new ResizeObserver(() => update());
     ro.observe(scroller);
-    if (trackRef.current) ro.observe(trackRef.current);
+    if (track) ro.observe(track);
 
     return () => {
+      track?.removeEventListener("wheel", handleWheel);
       scroller.removeEventListener("scroll", handleScroll);
       scroller.removeEventListener("mouseenter", handleMouseEnter);
       scroller.removeEventListener("mouseleave", handleMouseLeave);

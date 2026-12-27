@@ -516,6 +516,66 @@ mod tests {
     }
 
     #[test]
+    fn test_history_list_filters_before_paging_and_keeps_images_available_by_id() {
+        let conn = setup_test_db();
+        conn.execute_batch(r#"
+            INSERT INTO clipboard_history(id, content_type, content, source_app, timestamp, preview, is_pinned, is_external)
+            VALUES (1, 'image', 'data:image/png;base64,picture', 'Capture', 1, 'png', 1, 0),
+                   (2, 'image', 'DATA:IMAGE/GIF;BASE64,picture', 'Capture', 2, 'gif', 0, 0),
+                   (3, 'image', 'data:image/svg+xml;base64,svg', 'Capture', 3, 'svg', 0, 0),
+                   (4, 'image', 'C:\sample.png', 'Capture', 4, 'path', 0, 1),
+                   (5, 'text', 'notes', 'Notes', 5, 'notes', 0, 0);
+        "#).unwrap();
+        let repo = SqliteClipboardRepository::new(Arc::new(Mutex::new(conn)));
+        let first = repo.get_history_list(2, 0, Some("image")).unwrap();
+        assert_eq!(first.len(), 2);
+        assert_eq!(first[0].id, 1);
+        assert!(first[0].content.is_empty());
+        assert_eq!(first[0].preview, "png");
+        assert_eq!(first[1].content, r"C:\sample.png");
+        assert!(first[1].is_external);
+        let next = repo.get_history_list(2, 2, Some("image")).unwrap();
+        assert_eq!(next.len(), 2);
+        assert_eq!(next[0].content, "data:image/svg+xml;base64,svg");
+        assert_eq!(next[1].id, 2);
+        assert!(next[1].content.is_empty());
+
+        let all = repo.get_history_list(2, 0, None).unwrap();
+        assert!(all[0].content.is_empty());
+        assert_eq!(all[1].content, "notes");
+        let full = repo.get_history(1, 0, Some("image")).unwrap();
+        assert_eq!(full[0].content, "data:image/png;base64,picture");
+        assert_eq!(repo.get_entry_content_full(1).unwrap().unwrap().0, full[0].content);
+    }
+
+    #[test]
+    fn test_history_list_sensitive_image_preserves_original_and_metadata() {
+        let conn = setup_test_db();
+        conn.execute_batch(r#"
+            INSERT INTO clipboard_history(id, content_type, content, source_app, timestamp, preview, tags)
+            VALUES (1, 'image', 'data:image/png;base64,picture', 'Capture', 1, 'preview', '["sensitive"]');
+        "#).unwrap();
+        let conn = Arc::new(Mutex::new(conn));
+        let repo = SqliteClipboardRepository::new(conn.clone());
+        // The first read repairs legacy plaintext. The second reads the repaired row.
+        for _ in 0..2 {
+            let rows = repo.get_history_list(10, 0, Some("image")).unwrap();
+            assert_eq!(rows.len(), 1);
+            assert!(rows[0].content.is_empty());
+            assert_eq!(rows[0].preview, "preview");
+            assert!(has_sensitive_tag(&rows[0].tags));
+            assert_eq!(repo.get_entry_content(1).unwrap().as_deref(), Some("data:image/png;base64,picture"));
+        }
+        #[cfg(all(windows, not(feature = "portable")))]
+        {
+            let stored: String = conn.lock().unwrap().query_row(
+                "SELECT content FROM clipboard_history WHERE id=1", [], |row| row.get(0),
+            ).unwrap();
+            assert!(stored.starts_with(ENCRYPT_PREFIX));
+        }
+    }
+
+    #[test]
     fn test_search_excludes_base64_images_but_matches_local_path() {
         let conn = setup_test_db();
         let conn_arc = Arc::new(Mutex::new(conn));

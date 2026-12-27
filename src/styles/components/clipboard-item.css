@@ -10,6 +10,8 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 8px;
+    flex: none;
     width: 100%;
 }
 
@@ -27,10 +29,20 @@
 .item-app-info svg {
     width: 14px;
     height: 14px;
+    flex: none;
     opacity: 0.8;
 }
 
+.item-app-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+    flex: 1;
+}
+
 .item-timestamp {
+    flex: none;
     font-size: 10px;
     color: var(--text-muted);
     font-weight: 400;
@@ -45,11 +57,17 @@
 }
 
 .item-tags-container {
+    min-width: 0;
     display: flex !important;
     flex-wrap: wrap;
     gap: 4px;
     justify-content: flex-start !important; /* Align tags to the left */
     flex: 1;
+}
+
+.history-item:not(.compact) .item-tags-container .tag-chip {
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 
 .item-actions {
@@ -118,7 +136,7 @@
 .clipboard-code :is(.code-boolean, .code-null, .code-keyword) { color: var(--code-keyword); }
 .clipboard-code .code-comment { color: var(--text-muted); }
 
-.history-item:not(.compact) .content-preview:has(> .clipboard-code) {
+:is(.history-item:not(.compact) .content-preview, .compact-preview-window .popover-content):has(> .clipboard-code) {
   display: block;
   padding: 5px 7px;
   border-radius: 6px;

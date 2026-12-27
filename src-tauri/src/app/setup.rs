@@ -302,6 +302,7 @@ fn setup_state(
         privacy_protection_kinds: std::sync::Mutex::new(s.privacy_kinds.split(',').map(|x| x.trim().to_string()).collect()),
         privacy_protection_custom_rules: std::sync::Mutex::new(s.privacy_custom.lines().map(|x| x.trim().to_string()).collect()),
         sequential_mode: AtomicBool::new(s.sequential_mode),
+        preferred_sequential_hotkey: std::sync::Mutex::new(s.sequential_hotkey.clone()),
         sequential_paste_hotkey: std::sync::Mutex::new(s.sequential_hotkey.clone()),
         rich_paste_hotkey: std::sync::Mutex::new(s.rich_paste_hotkey.clone()),
         search_hotkey: std::sync::Mutex::new(s.search_hotkey.clone()),
@@ -390,7 +391,9 @@ fn start_services(app: &App, s: &StartupSettings, app_handle: AppHandle) {
     let disable_fullscreen_hotkeys = db_state.settings_repo
         .get("app.disable_hotkeys_fullscreen").ok().flatten().as_deref() == Some("true");
     crate::app::commands::hotkey_cmd::set_fullscreen_policy(disable_fullscreen_hotkeys);
-    let _ = crate::app::commands::register_hotkey(app_handle.clone(), s.main_hotkey.clone());
+    if let Err(error) = crate::app::commands::register_hotkey(app_handle.clone(), s.main_hotkey.clone()) {
+        crate::error!("Could not restore startup shortcuts: {error}");
+    }
 
     // Win+V Migration: If an old user has app.use_win_v_shortcut enabled AND their registry is currently optimized (from the old version),
     // we restore their registry to normal (since we now use pure hook interception) and restart explorer once.
@@ -424,6 +427,7 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
             if !settings.edge_docking.load(Ordering::Relaxed) {
                 if IS_HIDDEN.load(Ordering::Relaxed) {
                     if let Some(window) = app_handle.get_webview_window("main") {
+                        let _ = window.set_always_on_top(WINDOW_PINNED.load(Ordering::Relaxed));
                         let _ = window.show();
                         IS_HIDDEN.store(false, Ordering::Relaxed);
                         CURRENT_DOCK.store(0, Ordering::Relaxed);
@@ -555,6 +559,7 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                         };
 
                         if dock_actual != DockPosition::None {
+                            let _ = window.set_always_on_top(WINDOW_PINNED.load(Ordering::Relaxed));
                             let _ = window.show();
                             match dock_actual {
                                 DockPosition::Top => {
@@ -588,9 +593,8 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                     }
 
                     if !IS_HIDDEN.load(Ordering::Relaxed) {
-                        // Auto-enable pin only when docking occurs (runtime only, no DB write)
+                        // Keep the sliver reachable without changing the user's pin state.
                         if !WINDOW_PINNED.load(Ordering::Relaxed) {
-                            WINDOW_PINNED.store(true, Ordering::Relaxed);
                             let _ = window.set_always_on_top(true);
                             let _ = window.set_focusable(false);
                             #[cfg(windows)]
@@ -604,7 +608,6 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                                     );
                                 }
                             }
-                            let _ = app_handle.emit("window-pinned-changed", true);
                         }
 
                         let window_height = rect.bottom - rect.top;
@@ -634,40 +637,6 @@ fn start_edge_docking_monitor(app_handle: AppHandle) {
                             _ => {}
                         }
                         IS_HIDDEN.store(true, Ordering::Relaxed);
-                    }
-                } else if IS_HIDDEN.load(Ordering::Relaxed) {
-                    IS_HIDDEN.store(false, Ordering::Relaxed);
-                    CURRENT_DOCK.store(0, Ordering::Relaxed);
-
-                    // Restore pinned state based on user setting when undocked
-                    let mut user_pinned = WINDOW_PINNED.load(Ordering::Relaxed);
-                    if let Some(db_state) = app_handle.try_state::<DbState>() {
-                        if let Ok(val) = db_state.settings_repo.get("app.window_pinned") {
-                            user_pinned = val.as_deref() == Some("true");
-                        }
-                    }
-
-                    let prev = WINDOW_PINNED.swap(user_pinned, Ordering::Relaxed);
-                    if prev != user_pinned {
-                        let _ = window.set_always_on_top(user_pinned);
-                        let _ = window.set_focusable(!user_pinned);
-                        #[cfg(windows)]
-                        if let Ok(hwnd) = window.hwnd() {
-                            unsafe {
-                                let ex_style = windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(HWND(hwnd.0), GWL_EXSTYLE);
-                                let next = if user_pinned {
-                                    ex_style | WS_EX_NOACTIVATE.0 as isize
-                                } else {
-                                    ex_style & !(WS_EX_NOACTIVATE.0 as isize)
-                                };
-                                let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW(
-                                    HWND(hwnd.0),
-                                    GWL_EXSTYLE,
-                                    next
-                                );
-                            }
-                        }
-                        let _ = app_handle.emit("window-pinned-changed", user_pinned);
                     }
                 }
             }
@@ -728,9 +697,7 @@ fn setup_tray(app: &App, hide_tray: bool, lightweight: bool) {
     let menu = Menu::with_items(app, &[&show_i, &lightweight_i, &quit_i]).unwrap();
 
     let _ = LIGHTWEIGHT_CHECK_ITEM.set(Mutex::new(Some(lightweight_i.clone())));
-    // Tray icon: extracted from the rounded-corner icon.ico (tray.png is
-    // transparent at the corners), so the tray shows the rounded design
-    // instead of the square winpaste.png.
+    // The tray and window use the same leaf glyph, rendered at their own sizes.
     let icon = tauri::image::Image::from_bytes(include_bytes!("../../icons/tray.png")).unwrap();
 
     let tray = TrayIconBuilder::with_id("main_tray")
@@ -856,8 +823,24 @@ fn init_win32_hooks(_app: &App) {
 /// **静默摘除** 低级钩子,而应用侧完全收不到通知。一旦被摘除:
 ///   - Win+V 不再被拦截/触发(系统剪贴板历史若关闭则表现为"Win+V 完全没反应")
 ///   - 面板导航键拦截失效
-/// 这里每 30s 检查一次:如果线程已经有 60s 没收到任何钩子事件(鼠标移动也算),
-/// 但期间用户确实产生过输入,则判定钩子已失效,给钩子线程发消息就地重装。
+/// 每隔两秒对比最近输入与钩子心跳。留出时钟差和消息排队时间，
+/// 避免空闲时误判，同时缩短唤醒电脑后快捷键失效的时间。
+#[cfg(target_os = "windows")]
+fn hook_missed_input(since_hook: u32, since_input: u32) -> bool {
+    since_hook >= 2_000 && since_input < 300_000 && since_hook.saturating_sub(since_input) > 250
+}
+
+#[cfg(all(test, target_os = "windows"))]
+#[test]
+fn hook_watchdog_ignores_idle_time_and_tick_skew() {
+    assert!(!hook_missed_input(90_000, 90_000));
+    assert!(!hook_missed_input(90_000, 89_990));
+    assert!(!hook_missed_input(500, 0));
+    assert!(hook_missed_input(3_000, 100));
+    assert!(hook_missed_input(4_000_000, 500));
+    assert!(!hook_missed_input(4_000_000, 399_000));
+}
+
 #[cfg(target_os = "windows")]
 fn start_hook_watchdog(hook_thread_id: u32, reinstall_msg: u32) {
     std::thread::spawn(move || {
@@ -866,14 +849,13 @@ fn start_hook_watchdog(hook_thread_id: u32, reinstall_msg: u32) {
         use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
         use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
 
-        const STALE_MS: u32 = 60_000;
         loop {
-            std::thread::sleep(std::time::Duration::from_secs(30));
+            std::thread::sleep(std::time::Duration::from_secs(2));
             unsafe {
-                let now = GetTickCount();
                 let last_hook = HOOK_LAST_EVENT_TICK.load(Ordering::Relaxed);
+                let now = GetTickCount();
                 let since_hook = now.wrapping_sub(last_hook);
-                if since_hook < STALE_MS { continue; }
+                if since_hook < 2_000 { continue; }
 
                 let mut info = LASTINPUTINFO {
                     cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
@@ -883,14 +865,14 @@ fn start_hook_watchdog(hook_thread_id: u32, reinstall_msg: u32) {
                 let since_input = now.wrapping_sub(info.dwTime);
                 // 输入发生在"钩子最后一次事件"之后,说明这些输入根本没经过我们的钩子。
                 // (放宽到 5 分钟:钩子失联后用户往往敲几下就停下来了)
-                if since_input < since_hook && since_input < 5 * STALE_MS {
+                if hook_missed_input(since_hook, since_input)
+                    && HOOK_LAST_EVENT_TICK.compare_exchange(last_hook, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+                {
                     crate::error!(
                         ">>> [HOOK] no hook events for {}ms but user input was {}ms ago; requesting reinstall",
                         since_hook, since_input
                     );
                     let _ = PostThreadMessageW(hook_thread_id, reinstall_msg, WPARAM(0), LPARAM(0));
-                    // 避免短时间内重复请求(重装本身会刷新心跳)
-                    HOOK_LAST_EVENT_TICK.store(now, Ordering::Relaxed);
                 }
             }
         }
@@ -1102,7 +1084,8 @@ fn handle_blur(window: &tauri::Window) {
     if settings.edge_docking.load(Ordering::Relaxed) { return; }
 
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-    if now.saturating_sub(LAST_SHOW_TIMESTAMP.load(Ordering::Relaxed)) < 500 { return; }
+    let last_show = LAST_SHOW_TIMESTAMP.load(Ordering::Relaxed);
+    if now.saturating_sub(last_show) < 500 { return; }
 
     if IS_MOUSE_BUTTON_DOWN.load(Ordering::SeqCst) { return; }
     unsafe {
@@ -1119,10 +1102,12 @@ fn handle_blur(window: &tauri::Window) {
             (windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x01) as u16 & 0x8000) != 0 ||
             (windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x02) as u16 & 0x8000) != 0
         };
-        if !down && matches!(w.is_focused(), Ok(false)) {
-            if !IGNORE_BLUR.load(Ordering::Relaxed) && !WINDOW_PINNED.load(Ordering::Relaxed) {
-                crate::app::window_manager::hide_main_window_or_destroy(&w.app_handle(), true);
-            }
+        if !down && matches!(w.is_focused(), Ok(false)) && matches!(w.is_visible(), Ok(true))
+            && !IGNORE_BLUR.load(Ordering::Relaxed) && !WINDOW_PINNED.load(Ordering::Relaxed)
+            && LAST_SHOW_TIMESTAMP.load(Ordering::Relaxed) == last_show
+        {
+            // The user already moved focus. Never restore it to the previous app.
+            crate::app::window_manager::hide_window_no_restore(w.app_handle());
         }
     });
 }

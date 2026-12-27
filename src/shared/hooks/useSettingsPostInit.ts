@@ -107,7 +107,7 @@ export const useSettingsPostInit = ({
     if (settings["app.use_win_v_shortcut"] !== undefined) setRegistryWinVEnabled(settings["app.use_win_v_shortcut"] === 'true');
 
     if (settings["app.hotkey"]) setHotkey(settings["app.hotkey"]);
-    if (settings["app.sequential_hotkey"]) setSequentialHotkey(settings["app.sequential_hotkey"]);
+    if (settings["app.sequential_hotkey"] !== undefined) setSequentialHotkey(settings["app.sequential_hotkey"]);
     if (settings["app.rich_paste_hotkey"]) setRichPasteHotkey(settings["app.rich_paste_hotkey"]);
     if (settings["app.search_hotkey"]) setSearchHotkey(settings["app.search_hotkey"]);
     if (settings["app.sequential_mode"] !== undefined) setSequentialModeState(settings["app.sequential_mode"] === 'true');
@@ -118,7 +118,8 @@ export const useSettingsPostInit = ({
       const vol = parseInt(settings["app.sound_volume"]);
       if (!isNaN(vol)) setSoundVolume(vol);
     }
-    if (settings["app.paste_sound_enabled"] !== undefined) setPasteSoundEnabled(settings["app.paste_sound_enabled"] === 'true');
+    const pasteSound = settings["app.sound_paste_enabled"] ?? settings["app.paste_sound_enabled"];
+    if (pasteSound !== undefined) setPasteSoundEnabled(pasteSound === 'true');
 
     if (settings["app.paste_method"]) setPasteMethod(settings["app.paste_method"]);
 

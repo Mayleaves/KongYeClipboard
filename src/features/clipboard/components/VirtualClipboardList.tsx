@@ -1,6 +1,6 @@
 import React, { useRef, useImperativeHandle, useCallback, useMemo, useState } from 'react';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
-import type { ClipboardEntry } from "../../../shared/types";
+import { useWideLayout } from "../../../shared/hooks/useWideLayout";
 import type { VirtualClipboardListHandle, VirtualClipboardListProps } from "../types";
 import { OverlayScrollbar } from "./OverlayScrollbar";
 
@@ -46,6 +46,8 @@ const VirtualClipboardList = React.forwardRef<VirtualClipboardListHandle, Virtua
             header
         } = props;
 
+        const columns = useWideLayout() ? 2 : 1;
+        const firstVisible = useRef(0);
         const virtuosoRef = useRef<VirtuosoHandle>(null);
         const [scrollerEl, setScrollerEl] = useState<HTMLElement | null>(null);
         const scrollbarRefreshRef = useRef<(() => void) | null>(null);
@@ -56,7 +58,7 @@ const VirtualClipboardList = React.forwardRef<VirtualClipboardListHandle, Virtua
             // 避免居中大跳导致列表来回晃动。
             scrollToItem: (index: number, align: 'start' | 'center' | 'end' = 'center') => {
                 virtuosoRef.current?.scrollIntoView({
-                    index,
+                    index: Math.floor(index / columns),
                     behavior: 'auto',
                     align,
                 });
@@ -84,14 +86,26 @@ const VirtualClipboardList = React.forwardRef<VirtualClipboardListHandle, Virtua
             }
         }, [hasMore, isLoading, onLoadMore]);
 
-        // Memoized item renderer for Virtuoso
-        const itemContent = useCallback((index: number, item: ClipboardEntry) => {
+        // Virtuoso measures the tallest card in each row. Keep entry indices
+        // for keyboard selection, hover previews and the pinned offset.
+        const itemContent = useCallback((row: number) => {
+            const start = row * columns;
             return (
-                <div style={{ paddingBottom: compactMode ? 2 : 4, width: 'calc(100% - 12px)' }}>
-                    {renderItem(item, index, index === 0)}
+                <div style={{
+                    paddingBottom: compactMode ? 2 : 4,
+                    width: 'calc(100% - 12px)',
+                    display: 'grid',
+                    gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+                    columnGap: 6,
+                }}>
+                    {items.slice(start, start + columns).map((item, offset) => (
+                        <React.Fragment key={item.id}>
+                            {renderItem(item, start + offset, row === 0)}
+                        </React.Fragment>
+                    ))}
                 </div>
             );
-        }, [renderItem, compactMode]);
+        }, [items, columns, renderItem, compactMode]);
 
         const components = useMemo(() => ({
             Header: ListHeader,
@@ -108,7 +122,10 @@ const VirtualClipboardList = React.forwardRef<VirtualClipboardListHandle, Virtua
             <div className="virtual-list-wrapper" style={{ height: '100%', width: '100%' }}>
                 <Virtuoso
                     ref={virtuosoRef}
-                    data={items}
+                    key={columns}
+                    totalCount={Math.ceil(items.length / columns)}
+                    initialTopMostItemIndex={Math.floor(firstVisible.current / columns)}
+                    rangeChanged={({ startIndex }) => { firstVisible.current = startIndex * columns; }}
                     itemContent={itemContent}
                     components={components}
                     context={context}

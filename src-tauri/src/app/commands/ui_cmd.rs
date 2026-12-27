@@ -52,6 +52,28 @@ pub fn get_platform_info() -> PlatformInfo {
     }
 }
 
+/// Move and resize together without activating or revealing a dismissed preview.
+#[tauri::command]
+pub fn position_compact_preview(app: AppHandle, x: i32, y: i32, width: i32, height: i32) -> AppResult<()> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+        let preview = app.get_webview_window(crate::app::window_manager::COMPACT_PREVIEW_LABEL)
+            .ok_or_else(|| AppError::Internal("preview not available".into()))?;
+        let hwnd = preview.hwnd().map_err(|e| AppError::Internal(e.to_string()))?;
+        unsafe {
+            SetWindowPos(windows::Win32::Foundation::HWND(hwnd.0 as _), None,
+                x, y, width.max(1), height.max(1), SWP_NOACTIVATE | SWP_NOZORDER)
+                .map_err(|e| AppError::Internal(e.to_string()))
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, x, y, width, height);
+        Err(AppError::Internal("use portable preview placement".into()))
+    }
+}
+
 /// 把一个(可能已经是 topmost 的)窗口重新抬到 topmost 带最上层,且不抢焦点。
 ///
 /// 为什么需要它:Tauri 依赖的 tao 对 `set_always_on_top` 做了 diff —— 窗口标志
@@ -138,7 +160,8 @@ pub fn set_theme(
     color_mode: Option<String>,
     show_app_border: Option<bool>,
     vibrancy_enabled: Option<bool>,
-) -> AppResult<()> {
+) -> AppResult<bool> {
+    let is_preview = window.label() == crate::app::window_manager::COMPACT_PREVIEW_LABEL;
     let mut effective_show_app_border = show_app_border;
     if effective_show_app_border.is_none() {
         effective_show_app_border = db_state
@@ -151,8 +174,10 @@ pub fn set_theme(
 
     let use_vibrancy = vibrancy_enabled.unwrap_or(true);
 
-    if let Ok(mut guard) = state.theme.lock() {
-        *guard = "fluent".to_string();
+    if !is_preview {
+        if let Ok(mut guard) = state.theme.lock() {
+            *guard = "fluent".to_string();
+        }
     }
     
     #[cfg(target_os = "windows")]
@@ -160,6 +185,7 @@ pub fn set_theme(
     #[cfg(target_os = "windows")]
     use windows::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWM_WINDOW_CORNER_PREFERENCE,
+        DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW,
         DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
     #[cfg(target_os = "windows")]
@@ -179,13 +205,10 @@ pub fn set_theme(
     }
 
     #[cfg(target_os = "windows")]
-    {
+    let applied = {
         let hwnd = window.hwnd().map_err(|e| AppError::Internal(e.to_string()))?;
         let hwnd = HWND(hwnd.0 as _);
-        
-        if !use_vibrancy {
-            let _ = window_vibrancy::clear_vibrancy(&window);
-        }
+        let build = windows_version::OsVersion::current().build;
 
         let is_dark = match color_mode.as_deref() {
             Some("dark") => true,
@@ -202,7 +225,6 @@ pub fn set_theme(
             // that the WebView cannot fill.
 
             // Only use rounded corners on Windows 11
-            let build = windows_version::OsVersion::current().build;
             if build >= 22000 {
                 let corner_pref = DWM_WINDOW_CORNER_PREFERENCE(DWMWCP_ROUND.0);
                 let _ = DwmSetWindowAttribute(
@@ -214,35 +236,59 @@ pub fn set_theme(
             }
         }
 
-        if use_vibrancy {
-            let build = windows_version::OsVersion::current().build;
-            let is_win11 = build >= 22000;
-            let is_win10_1803 = build >= 17134;
-
-            if is_win11 {
-                // We use standard apply_mica from window-vibrancy crate.
-                // It is the most reliable way to set up the window for Mica.
-                let _ = window_vibrancy::apply_mica(&window, Some(is_dark));
-
-                // We override with Mica Alt (Backdrop Type 3) as originally requested,
-                // but we keep a reasonable CSS opacity to avoid the "all white/too transparent" look.
-                let backdrop_type: u32 = 3;
-                unsafe {
-                    let _ = DwmSetWindowAttribute(
-                        hwnd,
-                        windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(38),
-                        &backdrop_type as *const _ as _,
-                        4,
-                    );
-                }
-            } else if is_win10_1803 {
-                let _ = window_vibrancy::apply_blur(&window, Some((20, 20, 20, 200)));
+        // window-vibrancy discards the native result. Only use transparent
+        // surfaces when Windows has accepted the backdrop for this window.
+        let applied = if !use_vibrancy {
+            if build >= 22000 {
+                let _ = window_vibrancy::clear_mica(&window);
+            } else {
+                let _ = window_vibrancy::clear_blur(&window);
             }
-        }
+            false
+        } else if build >= 22000 {
+            let set_backdrop = |attr, value: i32| unsafe {
+                DwmSetWindowAttribute(hwnd, attr, &value as *const _ as _, 4).is_ok()
+            };
+            // Keep the main window's acrylic finish, falling back to Mica
+            // and the original Windows 11 Mica attribute on older builds.
+            set_backdrop(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_TRANSIENTWINDOW.0)
+                || set_backdrop(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW.0)
+                || (build < 22523 && set_backdrop(windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(1029), 1))
+        } else if build >= 17763 {
+            use windows::core::{s, w};
+            use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+            #[repr(C)]
+            struct CompositionData {
+                attribute: u32,
+                data: *mut std::ffi::c_void,
+                size: usize,
+            }
+            type SetComposition = unsafe extern "system" fn(HWND, *mut CompositionData) -> BOOL;
+            // Windows 10 WCA_ACCENT_POLICY with the existing blur tint.
+            let mut policy = [3u32, 2, u32::from_le_bytes([20, 20, 20, 200]), 0];
+            let mut data = CompositionData {
+                attribute: 19,
+                data: policy.as_mut_ptr().cast(),
+                size: std::mem::size_of_val(&policy),
+            };
+            unsafe {
+                GetModuleHandleW(w!("user32.dll")).ok()
+                    .and_then(|dll| GetProcAddress(dll, s!("SetWindowCompositionAttribute")))
+                    .is_some_and(|address| {
+                        let apply: SetComposition = std::mem::transmute(address);
+                        apply(hwnd, &mut data).as_bool()
+                    })
+            }
+        } else {
+            false
+        };
         
         // Disable native shadow to fix the black bars issue on transparent windows.
         let _ = window.set_shadow(false);
-    }
+        applied
+    };
+    #[cfg(not(target_os = "windows"))]
+    let applied = false;
     
     #[cfg(target_os = "macos")]
     {
@@ -251,6 +297,8 @@ pub fn set_theme(
         }
     }
     
-    let _ = window.emit("theme-changed", "fluent");
-    Ok(())
+    if !is_preview {
+        let _ = window.emit("theme-changed", "fluent");
+    }
+    Ok(applied)
 }

@@ -3,7 +3,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowThreadProcessId, GetWindowRect,
     ShowWindow, SetForegroundWindow, BringWindowToTop, IsWindowVisible, IsIconic,
     SW_RESTORE, SW_SHOWNA, GetGUIThreadInfo, GUITHREADINFO,
-    SetWindowPos, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SWP_NOACTIVATE,
+    SetWindowPos, HWND_TOPMOST, HWND_NOTOPMOST, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SWP_NOACTIVATE,
     MessageBoxW, MB_ICONERROR, MB_OK
 };
 use windows::Win32::System::Threading::AttachThreadInput;
@@ -214,7 +214,7 @@ impl WindowExt {
             );
             let _ = SetWindowPos(
                 hwnd,
-                None,
+                Some(HWND_NOTOPMOST),
                 0, 0, 0, 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE
             );

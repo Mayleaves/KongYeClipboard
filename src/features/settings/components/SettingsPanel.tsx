@@ -1,7 +1,12 @@
-import { memo, useState, useEffect } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { HelpCircle } from "lucide-react";
-import { motion } from "framer-motion";
+import { invoke } from "@tauri-apps/api/core";
+import { ArrowRight, ChevronRight, History, Search, X } from "lucide-react";
+import { useWideLayout } from "../../../shared/hooks/useWideLayout";
+import { useUIStore, type SettingsSection } from "../../../shared/store/uiStore";
+import { caption, optionsByKey, settingsCatalog, type SettingOption } from "./settingsCatalog";
+import { settingValues, valueLabel } from "./settingValues";
+import "../../../styles/components/preferences.css";
 import type { Locale } from "../../../shared/types";
 import type { DefaultAppsMap, InstalledAppOption } from "../../app/types";
 import AppSelectorModal from "./AppSelectorModal";
@@ -19,7 +24,6 @@ export interface SettingsPanelProps {
     language: Locale;
 
     // State
-    collapsedGroups: Record<string, boolean>;
     autoStart: boolean;
     autoStartAdmin: boolean;
     silentStart: boolean;
@@ -91,7 +95,6 @@ export interface SettingsPanelProps {
     dataPath: string;
 
     // Setters/Actions
-    toggleGroup: (group: string) => void;
     setAutoStart: (val: boolean) => void;
     setAutoStartAdmin: (val: boolean) => void;
     setSilentStart: (val: boolean) => void;
@@ -142,267 +145,234 @@ export interface SettingsPanelProps {
     setClipboardTagFontSize: (val: number) => void;
 }
 
+const clipboardPages = ["history", "paste", "shortcuts", "privacy"] as const;
+const appPages = ["appearance", "general", "apps", "data"] as const;
+const searchAliases: Record<string, string> = {
+    deduplicate: "去重 除重 去除重複",
+    sequential_mode: "入队 排队 連續複製 入列 FIFO",
+    quick_paste_enabled: "数字快贴 快速粘贴 快算粘贴",
+    disable_hotkeys_fullscreen: "游戏 遊戲",
+    compact_mode: "紧凑 精简 紧密",
+    privacy_protection: "隐私打码 密码 脱敏 遮罩",
+    popup_position: "跟随鼠标 光标 居中 游標",
+    persistent_limit: "数量 上限 条数",
+    data_path: "数据管理 路径 目录 储存位置",
+    color_mode: "夜间 白天 黑暗 主题 深色 淺色",
+};
+
+interface Change { before: string; after: string; }
+const Details = createContext<{ language: Locale; changes: Map<string, Change> } | null>(null);
+
+function Comparison({ change }: { change: Change }) {
+    return <span className="pref-comparison">
+        {change.before && <><span>{change.before}</span><ArrowRight size={12} aria-hidden /></>}
+        <strong>{change.after}</strong>
+    </span>;
+}
+
+function LabelWithHint({hintKey}: {hintKey: string}) {
+    const { language, changes } = useContext(Details)!;
+    const item = optionsByKey.get(hintKey);
+    if (!item) return null;
+    const change = changes.get(hintKey);
+    return <div className="item-label-group">
+        <span id={"setting-title-" + hintKey} className="item-label">{caption(item.label, language)}</span>
+        <span id={"setting-help-" + hintKey} className="hint">{caption(item.hint, language)}</span>
+        {change && <Comparison change={change} />}
+    </div>;
+}
+
 const SettingsPanel = (props: SettingsPanelProps) => {
-    const {
-        t, language,
-        collapsedGroups, autoStart, autoStartAdmin, silentStart, persistent, persistentLimitEnabled, persistentLimit, deduplicate, captureFiles, captureRichText, richTextSnapshotPreview, autoHideTags, pinnedCollapsed, deleteAfterPaste, moveToTopAfterPaste,
-        sequentialMode, quickPasteEnabled, sequentialHotkey, isRecordingSequential,
-        richPasteHotkey, isRecordingRich, searchHotkey, isRecordingSearch,
-        privacyProtection, privacyProtectionKinds, setPrivacyProtectionKinds, privacyProtectionCustomRules, setPrivacyProtectionCustomRules, registryWinVEnabled, setRegistryWinVEnabled, showSearchBox, setShowSearchBox, scrollTopButtonEnabled, setScrollTopButtonEnabled, arrowKeySelection, setArrowKeySelection, vibrancyEnabled, setVibrancyEnabled,
-        colorMode, setColorMode,
-        soundEnabled, setSoundEnabled, pasteSoundEnabled, setPasteSoundEnabled,
-        soundVolume, setSoundVolume,
-        pasteMethod, setPasteMethod,
-        hideTrayIcon, setHideTrayIcon,
-        edgeDocking, setEdgeDocking,
-        followMouse, setFollowMouse,
-        followCaret, setFollowCaret,
-        installedApps, appSettings, defaultApps, showAppSelector, dataPath,
-
-        toggleGroup, setAutoStart, setAutoStartAdmin, setSilentStart, setPersistent, setPersistentLimitEnabled, setPersistentLimit, setDeduplicate, setCaptureFiles, setCaptureRichText, setRichTextSnapshotPreview, setAutoHideTags, setPinnedCollapsed, setDeleteAfterPaste, setMoveToTopAfterPaste, saveAppSetting,
-        setSequentialModeState, setQuickPasteEnabled, setIsRecordingSequential, updateSequentialHotkey,
-        setIsRecordingRich, updateRichPasteHotkey,
-        setIsRecordingSearch, updateSearchHotkey,
-        setPrivacyProtection,
-        setIsRecording, isRecording, hotkey, hotkeyParts, updateHotkey,
-        setLanguage, showAppBorder, setShowAppBorder, showSourceAppIcon, setShowSourceAppIcon, compactMode, setCompactMode, checkHotkeyConflict,
-        clipboardItemFontSize, setClipboardItemFontSize, clipboardTagFontSize, setClipboardTagFontSize,
-        tagManagerEnabled, setTagManagerEnabled,
-        stickyEnabled, onToggleSticky,
-        setShowAppSelector, handleResetSettings,
-    } = props;
-
-    const [emailCopied, setEmailCopied] = useState(false);
+    const { t, language, installedApps, showAppSelector, colorMode } = props;
+    const wide = useWideLayout();
+    const page = useUIStore(s => s.settingsPage);
+    const showNavigation = wide || page === "home";
+    // Keep the route unchanged when resizing. The first pane is a default, not a navigation action.
+    const detail = wide && page === "home" ? clipboardPages[0] : page;
+    const visit = useUIStore(s => s.visitSettings);
+    const target = useUIStore(s => s.settingsTarget);
+    const [query, setQuery] = useState("");
     const [appVersion, setAppVersion] = useState("");
-    const [updateStatus, setUpdateStatus] = useState<string>("");
+    const [updateStatus, setUpdateStatus] = useState("");
     const [updateModalData, setUpdateModalData] = useState<UpdateModalData | null>(null);
-    const [openHints, setOpenHints] = useState<Set<string>>(new Set());
     const [privacyKindsOpen, setPrivacyKindsOpen] = useState(false);
     const [privacyRulesOpen, setPrivacyRulesOpen] = useState(false);
+    const index = useRef<HTMLDivElement>(null);
+    const body = useRef<HTMLDivElement>(null);
+    const input = useRef<HTMLInputElement>(null);
+    const homeScroll = useRef(0);
+    const detailScroll = useRef({page: detail, top: 0});
+    const search = query.toLowerCase().trim();
+    // This snapshot lives only while the settings panel is mounted.
+    const [initial] = useState(() => settingValues(props));
+    const current = settingValues(props);
+    const changes = new Map<string, Change>();
+    for (const {key} of settingsCatalog) {
+        if (initial[key] === current[key]) continue;
+        const before = valueLabel(props, key, initial[key]);
+        const after = valueLabel(props, key, current[key]);
+        changes.set(key, before === after
+            ? {before: "", after: t(key === "privacy_protection_custom_rules" ? "pref_rules_changed" : "pref_changed")}
+            : {before, after});
+    }
 
-    const toggleHint = (key: string) => {
-        setOpenHints(prev => {
-            const next = new Set(prev);
-            if (next.has(key)) next.delete(key);
-            else next.add(key);
-            return next;
-        });
+    useEffect(() => {
+        getVersion().then(setAppVersion).catch(() => {});
+    }, []);
+    const needsStorage = target?.startsWith("persistent_limit") && !props.persistent;
+    const needsLimit = target === "persistent_limit" && props.persistent && !props.persistentLimitEnabled;
+    const destination = needsStorage ? "persistent" : needsLimit ? "persistent_limit_enabled" : target;
+    useLayoutEffect(() => {
+        useUIStore.setState({ settingsChangeCount: changes.size });
+    }, [changes.size]);
+    useLayoutEffect(() => {
+        const pane = wide ? index.current : index.current?.closest("main");
+        if (!pane) return;
+        pane.scrollTop = homeScroll.current;
+        const remember = () => { homeScroll.current = pane.scrollTop; };
+        pane.addEventListener("scroll", remember);
+        return () => pane.removeEventListener("scroll", remember);
+    }, [showNavigation, wide, search]);
+
+    const revealOption = (key: string) => {
+        const row = body.current?.querySelector<HTMLElement>('[data-setting="' + key + '"]');
+        if (!row) return;
+        if (row.tabIndex < 0) row.tabIndex = -1;
+        row.focus({preventScroll: true});
+        row.animate([{backgroundColor: "rgba(48, 150, 232, .2)"}, {backgroundColor: "transparent"}], 1800);
+        row.scrollIntoView({block: "center"});
     };
+    useLayoutEffect(() => {
+        const pane = wide ? body.current : body.current?.closest("main");
+        if (!pane) return;
+        pane.scrollTop = detailScroll.current.page === detail ? detailScroll.current.top : 0;
+        if (destination) revealOption(destination);
+        const remember = () => { detailScroll.current = {page: detail, top: pane.scrollTop}; };
+        remember();
+        pane.addEventListener("scroll", remember);
+        return () => pane.removeEventListener("scroll", remember);
+    }, [detail, destination, wide]);
+    useEffect(() => {
+        return () => { void invoke("set_search_focused", {focused: false}).catch(() => {}); };
+    }, [page]);
 
-    const LabelWithHint = ({ label, hint, hintKey }: { label: string; hint?: string | React.ReactNode; hintKey: string }) => (
-        <div className="item-label-group">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span className="item-label">{label}</span>
-                {hint && (
-                    <button
-                        type="button"
-                        className="hint-icon-btn"
-                        title={typeof hint === 'string' ? hint : undefined}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            toggleHint(hintKey);
-                        }}
-                    >
-                        <HelpCircle size={12} />
-                    </button>
-                )}
-            </div>
-            {hint && openHints.has(hintKey) && (
-                typeof hint === 'string' ? <span className="hint">{hint}</span> : hint
-            )}
+    const results = search ? settingsCatalog.filter(option => {
+        const value = valueLabel(props, option.key, current[option.key]);
+        const keywords = [caption(option.label, language), caption(option.hint, language), searchAliases[option.key],
+            t("pref_" + option.section), option.key.replace(/_/g, " "), value].join(" ").toLowerCase();
+        return search.split(/\s+/).every(word => keywords.includes(word));
+    }) : [];
+    const openItem = ({ key, section }: SettingOption) => {
+        if (key === "privacy_protection_kinds") setPrivacyKindsOpen(true);
+        if (key === "privacy_protection_custom_rules") setPrivacyRulesOpen(true);
+        if (target === key && destination) revealOption(destination);
+        visit(section, key);
+    };
+    const openSection = (section: SettingsSection) => {
+        if (wide && detail === section && body.current) body.current.scrollTop = 0;
+        visit(section);
+    };
+    const sections = (items: readonly SettingsSection[]) => (
+        <div className="pref-list">
+            {items.map(section => {
+                const count = settingsCatalog.filter(o => o.section === section && changes.has(o.key)).length;
+                const note = section === "shortcuts" && !props.hotkey
+                    ? t("pref_hotkey_none") : t("pref_" + section + "_note").replace("{key}", props.hotkey);
+                return <button key={section} className="setting-item pref-section" data-section={section}
+                    aria-current={wide && detail === section ? "page" : undefined}
+                    title={wide ? note : undefined}
+                    onClick={() => openSection(section)}>
+                    <span className="item-label-group">
+                        <span className="item-label">{t("pref_" + section)}</span>
+                        <span className="hint">{note}</span>
+                    </span>
+                    {count > 0 && <b className="pref-badge">{count}</b>}
+                    <ChevronRight size={15} aria-hidden />
+                </button>;
+            })}
         </div>
     );
 
-    useEffect(() => {
-        getVersion()
-            .then(v => setAppVersion(v))
-            .catch(err => {
-                console.error("Failed to get version:", err);
-                setAppVersion("1.0.0");
-            });
-
-    }, []);
+    const itemButton = (item: SettingOption, inChanges: boolean) => {
+        const change = changes.get(item.key);
+        return <button key={item.key} className="pref-row pref-result" data-option={item.key}
+            aria-current={wide && !inChanges && target === item.key ? "true" : undefined}
+            onClick={() => openItem(item)}>
+            <span className="pref-label">
+                <small>{t("pref_" + item.section)}</small>
+                <strong>{caption(item.label, language)}</strong>
+                {!inChanges && <small>{caption(item.hint, language)}</small>}
+                {change && <Comparison change={change} />}
+            </span>
+            <ChevronRight size={15} />
+        </button>;
+    };
 
     return (
-        <motion.div
-            initial={{ opacity: 0, x: 20 }}
-            animate={{ opacity: 1, x: 0 }}
-            style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}
-        >
-            <GeneralSettingsGroup
-                t={t}
-                collapsed={collapsedGroups['general']}
-                onToggle={() => toggleGroup('general')}
-                LabelWithHint={LabelWithHint}
-                autoStart={autoStart}
-                setAutoStart={setAutoStart}
-                autoStartAdmin={autoStartAdmin}
-                setAutoStartAdmin={setAutoStartAdmin}
-                silentStart={silentStart}
-                setSilentStart={setSilentStart}
-                hideTrayIcon={hideTrayIcon}
-                setHideTrayIcon={setHideTrayIcon}
-                edgeDocking={edgeDocking}
-                setEdgeDocking={setEdgeDocking}
-                followMouse={followMouse}
-                setFollowMouse={setFollowMouse}
-                followCaret={followCaret}
-                setFollowCaret={setFollowCaret}
-                    soundEnabled={soundEnabled}
-                    setSoundEnabled={setSoundEnabled}
-                    soundVolume={soundVolume}
-                    setSoundVolume={setSoundVolume}
-                    pasteSoundEnabled={pasteSoundEnabled}
-                    setPasteSoundEnabled={setPasteSoundEnabled}
-                showSearchBox={showSearchBox}
-                setShowSearchBox={setShowSearchBox}
-                scrollTopButtonEnabled={scrollTopButtonEnabled}
-                setScrollTopButtonEnabled={setScrollTopButtonEnabled}
-                tagManagerEnabled={tagManagerEnabled}
-                setTagManagerEnabled={setTagManagerEnabled}
-                stickyEnabled={stickyEnabled}
-                onToggleSticky={onToggleSticky}
-                arrowKeySelection={arrowKeySelection}
-                setArrowKeySelection={setArrowKeySelection}
-                saveAppSetting={saveAppSetting}
-            />
-
-            <ClipboardSettingsGroup
-                t={t}
-                collapsed={collapsedGroups['clipboard']}
-                onToggle={() => toggleGroup('clipboard')}
-                LabelWithHint={LabelWithHint}
-                persistent={persistent}
-                setPersistent={setPersistent}
-                persistentLimitEnabled={persistentLimitEnabled}
-                setPersistentLimitEnabled={setPersistentLimitEnabled}
-                persistentLimit={persistentLimit}
-                setPersistentLimit={setPersistentLimit}
-                saveAppSetting={saveAppSetting}
-                deduplicate={deduplicate}
-                setDeduplicate={setDeduplicate}
-                captureFiles={captureFiles}
-                setCaptureFiles={setCaptureFiles}
-                captureRichText={captureRichText}
-                setCaptureRichText={setCaptureRichText}
-                richTextSnapshotPreview={richTextSnapshotPreview}
-                setRichTextSnapshotPreview={setRichTextSnapshotPreview}
-                autoHideTags={autoHideTags}
-                setAutoHideTags={setAutoHideTags}
-                pinnedCollapsed={pinnedCollapsed}
-                setPinnedCollapsed={setPinnedCollapsed}
-                richPasteHotkey={richPasteHotkey}
-                isRecordingRich={isRecordingRich}
-                setIsRecordingRich={setIsRecordingRich}
-                updateRichPasteHotkey={updateRichPasteHotkey}
-                searchHotkey={searchHotkey}
-                isRecordingSearch={isRecordingSearch}
-                setIsRecordingSearch={setIsRecordingSearch}
-                updateSearchHotkey={updateSearchHotkey}
-                deleteAfterPaste={deleteAfterPaste}
-                setDeleteAfterPaste={setDeleteAfterPaste}
-                moveToTopAfterPaste={moveToTopAfterPaste}
-                setMoveToTopAfterPaste={setMoveToTopAfterPaste}
-                pasteMethod={pasteMethod}
-                setPasteMethod={setPasteMethod}
-                sequentialMode={sequentialMode}
-                setSequentialModeState={setSequentialModeState}
-                quickPasteEnabled={quickPasteEnabled}
-                setQuickPasteEnabled={setQuickPasteEnabled}
-                sequentialHotkey={sequentialHotkey}
-                isRecordingSequential={isRecordingSequential}
-                setIsRecordingSequential={setIsRecordingSequential}
-                updateSequentialHotkey={updateSequentialHotkey}
-                checkHotkeyConflict={checkHotkeyConflict}
-                privacyProtection={privacyProtection}
-                setPrivacyProtection={setPrivacyProtection}
-                privacyProtectionKinds={privacyProtectionKinds}
-                setPrivacyProtectionKinds={setPrivacyProtectionKinds}
-                privacyProtectionCustomRules={privacyProtectionCustomRules}
-                setPrivacyProtectionCustomRules={setPrivacyProtectionCustomRules}
-                privacyKindsOpen={privacyKindsOpen}
-                setPrivacyKindsOpen={setPrivacyKindsOpen}
-                privacyRulesOpen={privacyRulesOpen}
-                setPrivacyRulesOpen={setPrivacyRulesOpen}
-                registryWinVEnabled={registryWinVEnabled}
-                setRegistryWinVEnabled={setRegistryWinVEnabled}
-                isRecording={isRecording}
-                setIsRecording={setIsRecording}
-                hotkeyParts={hotkeyParts}
-                updateHotkey={updateHotkey}
-                hotkey={hotkey}
-                appSettings={appSettings}
-            />
-
-            <AppearanceSettingsGroup
-                t={t}
-                collapsed={collapsedGroups['appearance']}
-                onToggle={() => toggleGroup('appearance')}
-                LabelWithHint={LabelWithHint}
-                language={language}
-                setLanguage={setLanguage}
-                showAppBorder={showAppBorder}
-                setShowAppBorder={setShowAppBorder}
-                showSourceAppIcon={showSourceAppIcon}
-                setShowSourceAppIcon={setShowSourceAppIcon}
-                vibrancyEnabled={vibrancyEnabled}
-                setVibrancyEnabled={setVibrancyEnabled}
-                colorMode={colorMode}
-                setColorMode={setColorMode}
-                compactMode={compactMode}
-                setCompactMode={setCompactMode}
-                clipboardItemFontSize={clipboardItemFontSize}
-                setClipboardItemFontSize={setClipboardItemFontSize}
-                clipboardTagFontSize={clipboardTagFontSize}
-                setClipboardTagFontSize={setClipboardTagFontSize}
-                saveAppSetting={saveAppSetting}
-            />
-
-            <DefaultAppsSettingsGroup
-                t={t}
-                collapsed={collapsedGroups['default_apps']}
-                onToggle={() => toggleGroup('default_apps')}
-                installedApps={installedApps}
-                appSettings={appSettings}
-                defaultApps={defaultApps}
-                setShowAppSelector={setShowAppSelector}
-            />
-
-            <DataSettingsGroup
-                t={t}
-                collapsed={collapsedGroups['data']}
-                onToggle={() => toggleGroup('data')}
-                dataPath={dataPath}
-            />
-
-            <SettingsFooter
-                t={t}
-                appVersion={appVersion}
-                updateStatus={updateStatus}
-                setUpdateStatus={setUpdateStatus}
-                setUpdateModalData={setUpdateModalData}
-                onResetSettings={handleResetSettings}
-                emailCopied={emailCopied}
-                setEmailCopied={setEmailCopied}
-            />
-
-            <AppSelectorModal
-                show={showAppSelector}
-                installedApps={installedApps}
-                theme="fluent"
-                colorMode={colorMode === 'system' ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : colorMode}
-                t={t}
-                onClose={() => setShowAppSelector(null)}
-                onSave={saveAppSetting}
-            />
-
-            <UpdateModal
-                data={updateModalData}
-                t={t}
-                onClose={() => setUpdateModalData(null)}
-                setUpdateStatus={setUpdateStatus}
-            />
-        </motion.div>
+        <Details.Provider value={{language, changes}}>
+            <div className="preferences"
+                onFocusCapture={e => {
+                    if (e.target.matches('textarea, input:not([type]), input[type="number"]')) {
+                        void invoke("set_search_focused", {focused:true}).catch(() => {});
+                    }
+                }}
+                onBlurCapture={e => {
+                    if (e.target.matches('textarea, input:not([type]), input[type="number"]')) {
+                        void invoke("set_search_focused", {focused:false}).catch(() => {});
+                    }
+                }}>
+                {showNavigation && <nav className="pref-navigation" aria-label={t("settings")}>
+                    <div className="pref-search">
+                        <Search size={15} />
+                        <input ref={input} placeholder={t("pref_search")} aria-label={t("pref_search")}
+                            value={query} onChange={event => { setQuery(event.target.value); homeScroll.current = 0; }}
+                            onMouseDown={() => void invoke("activate_window_focus").catch(() => {})}
+                            onKeyDown={event => {
+                                if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229 && results.length) {
+                                    event.preventDefault();
+                                    openItem(results[0]);
+                                }
+                            }} />
+                        {query && <button aria-label={t("pref_clear")} onClick={() => {setQuery(""); input.current?.focus();}}><X size={15} /></button>}
+                    </div>
+                    <div className="pref-index" ref={index}>
+                        {search ? (results.length ? <div className="pref-list">{results.map(item => itemButton(item, false))}</div> :
+                            <div className="pref-empty"><Search size={24} /><strong>{t("pref_no_results")}</strong><p>{t("pref_try")}</p></div>) : <>
+                            <h3 className="settings-subtitle">{t("pref_clip")}</h3>
+                            {sections(clipboardPages)}
+                            <h3 className="settings-subtitle">{t("pref_app")}</h3>
+                            {sections(appPages)}
+                            <SettingsFooter t={t} appVersion={appVersion} updateStatus={updateStatus}
+                                setUpdateStatus={setUpdateStatus} setUpdateModalData={setUpdateModalData} />
+                        </>}
+                    </div>
+                </nav>}
+                {detail !== "home" && <section className="pref-detail" aria-label={t("pref_" + detail)}>
+                    {wide && <h2 className="pref-detail-title">{t("pref_" + detail)}</h2>}
+                    <div className="pref-body" ref={body}>
+                        {detail === "changes" && (changes.size ? <>
+                            <p className="pref-caption">{t("pref_summary")}</p>
+                            <div className="pref-list">{settingsCatalog.filter(item => changes.has(item.key)).map(item => itemButton(item, true))}</div>
+                        </> : <div className="pref-empty">
+                            <History size={24} /><strong>{t("pref_none")}</strong><p>{t("pref_explain")}</p>
+                        </div>)}
+                        {detail === "general" && <GeneralSettingsGroup {...props} LabelWithHint={LabelWithHint} />}
+                        {(needsStorage || needsLimit) && <p className="pref-caption" role="status">{t(needsStorage ? "pref_need_history" : "pref_need_limit")}</p>}
+                        {detail === "appearance" && <AppearanceSettingsGroup {...props} LabelWithHint={LabelWithHint} />}
+                        {(detail === "history" || detail === "paste" || detail === "shortcuts" || detail === "privacy") &&
+                            <ClipboardSettingsGroup {...props} section={detail} LabelWithHint={LabelWithHint}
+                                privacyKindsOpen={privacyKindsOpen} setPrivacyKindsOpen={setPrivacyKindsOpen}
+                                privacyRulesOpen={privacyRulesOpen} setPrivacyRulesOpen={setPrivacyRulesOpen} />}
+                        {detail === "apps" && <DefaultAppsSettingsGroup {...props} changes={changes} />}
+                        {detail === "data" && <DataSettingsGroup {...props} LabelWithHint={LabelWithHint} />}
+                    </div>
+                </section>}
+            </div>
+            <AppSelectorModal show={showAppSelector} installedApps={installedApps} theme="fluent"
+                colorMode={colorMode === "system" ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : colorMode}
+                t={t} onClose={() => props.setShowAppSelector(null)} onSave={props.saveAppSetting} />
+            <UpdateModal data={updateModalData} t={t} onClose={() => setUpdateModalData(null)} setUpdateStatus={setUpdateStatus} />
+        </Details.Provider>
     );
 };
 

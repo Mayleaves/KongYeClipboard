@@ -28,17 +28,95 @@ header {
   min-width: 0;
 }
 
+.header-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.batch-header,
+.batch-header + .main-content,
+.batch-actions {
+  background: var(--bg-panel);
+}
+
+.batch-header {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line-strong);
+  box-shadow: none;
+}
+
+.batch-header ~ .toast-container { bottom: 60px; }
+
+.batch-header .batch-toolbar {
+  gap: 3px;
+  padding: 0 9px;
+  white-space: nowrap;
+}
+
+.batch-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: none;
+  gap: 6px;
+  padding: 7px 9px;
+  border-top: 1px solid var(--line-strong);
+}
+
+:is(.batch-toolbar, .batch-actions) .btn-icon {
+  border: none;
+  background: transparent;
+  border-radius: 5px;
+  box-shadow: none;
+  transform: none;
+  height: 32px;
+  gap: 6px;
+  padding: 0 8px;
+  color: var(--text-primary);
+  font: 500 13px/1.35 var(--font-main);
+}
+
+.batch-toolbar .btn-icon:not(.batch-all) { color: var(--text-secondary); }
+.batch-toolbar .batch-all:not([aria-pressed="false"]) svg { color: var(--accent-color); }
+.batch-actions .batch-delete:not(:disabled) { color: #b52626; }
+.dark-mode .batch-actions .batch-delete:not(:disabled) { color: #ff9999; }
+
+:is(.batch-toolbar, .batch-actions) .btn-icon:hover:not(:disabled) { background: var(--line-soft); }
+:is(.batch-toolbar, .batch-actions) .btn-icon:active:not(:disabled) { background: var(--line-strong); }
+:is(.batch-toolbar, .batch-actions) .btn-icon:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
+}
+:is(.batch-toolbar, .batch-actions) .btn-icon:disabled {
+  color: var(--text-secondary);
+  opacity: .58;
+  cursor: default;
+}
+
+.batch-count {
+  flex: 1;
+  min-width: 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--line-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 299px) {
+  .batch-all span { display: none; }
+  .header-actions .btn-icon { padding: 5px; }
+  .header-top { padding: 0 8px; gap: 3px; }
+  .header-actions { gap: 2px; }
+}
+
 .header-drag-region {
   display: flex;
   align-items: center;
   flex: 1;
   min-width: 0;
   min-height: 32px;
-  cursor: grab;
-}
-
-.header-drag-region:active {
-  cursor: grabbing;
 }
 
 .header-title {

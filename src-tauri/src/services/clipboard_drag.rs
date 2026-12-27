@@ -61,11 +61,8 @@ fn utf16_bytes(text: &str) -> Vec<u8> {
     text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
 }
 
-fn file_drop(paths: &str) -> AppResult<Vec<u8>> {
-    // DROPFILES, followed by a double-NUL-terminated list of wide paths.
-    let mut bytes = vec![0; 20];
-    bytes[0] = 20;
-    bytes[16] = 1;
+pub(super) fn checked_file_paths(paths: &str) -> AppResult<Vec<String>> {
+    let mut checked = Vec::new();
     for line in paths.lines().filter(|s| !s.is_empty()) {
         let path = if let Some(uri) = line.strip_prefix("file://") {
             let decoded = urlencoding::decode(uri).map_err(|e| AppError::Validation(e.to_string()))?;
@@ -78,13 +75,24 @@ fn file_drop(paths: &str) -> AppResult<Vec<u8>> {
             line.to_owned()
         };
         let path = path.replace('/', "\\");
-        if !std::path::Path::new(&path).exists() {
+        if path.contains(['\r', '\n', '\0']) || !std::path::Path::new(&path).exists() {
             return Err(AppError::IO("File not found".into()));
         }
-        bytes.extend(utf16_bytes(&path));
+        checked.push(path);
     }
-    if bytes.len() == 20 {
+    if checked.is_empty() {
         return Err(AppError::IO("File not found".into()));
+    }
+    Ok(checked)
+}
+
+fn file_drop(paths: &str) -> AppResult<Vec<u8>> {
+    // DROPFILES, followed by a double-NUL-terminated list of wide paths.
+    let mut bytes = vec![0; 20];
+    bytes[0] = 20;
+    bytes[16] = 1;
+    for path in checked_file_paths(paths)? {
+        bytes.extend(utf16_bytes(&path));
     }
     bytes.extend([0, 0]);
     Ok(bytes)

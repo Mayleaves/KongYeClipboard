@@ -34,7 +34,10 @@ fn main() {
             }
         }).build())
         .plugin(tauri_plugin_window_state::Builder::default()
-            .with_filter(|label| label != "main")
+            // The state plugin calls show() on first creation, even for an
+            // initially hidden window. Only the hover controller may reveal
+            // the preview after its contents have been measured and placed.
+            .with_filter(|label| label != "main" && label != app::window_manager::COMPACT_PREVIEW_LABEL)
             .build())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // 已有实例运行时，第二次启动不再静默退出：
@@ -68,11 +71,13 @@ fn main() {
             app::window_manager::set_search_focused,
             app::window_manager::panel_health_ack,
             app::commands::raise_window_topmost,
+            app::commands::position_compact_preview,
             app::commands::frontend_log,
             app::hooks::set_recording_mode,
             
             services::content_handler::open_content,
             services::clipboard_ops::copy_to_clipboard,
+            services::clipboard_batch::copy_clipboard_entries,
             services::clipboard_drag::start_clipboard_drag,
             services::image_ocr::get_image_ocr,
             services::clipboard_ops::paste_latest_rich,
@@ -158,6 +163,7 @@ fn main() {
             
             services::paste_queue::get_paste_queue,
             services::paste_queue::set_paste_queue,
+            services::paste_queue::append_paste_queue,
             services::paste_queue::paste_next_step,
             
             app::commands::get_tag_colors,

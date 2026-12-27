@@ -1,0 +1,74 @@
+/* Selection is an overlay. Keep the card, content and footer geometry unchanged. */
+.batch-header + .main-content .history-item.batch-mode { transform: none; }
+.history-item.batch-mode .item-actions {
+    visibility: hidden !important;
+    transition: none;
+}
+
+.history-item.batch-mode.pinned .item-app-info > svg:first-child {
+    margin-right: 4px !important; /* Match the normal drag handle. */
+}
+
+.history-item.batch-mode .batch-masked {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-muted);
+    font-size: 12px;
+    min-height: 24px;
+}
+
+.history-item.batch-mode > :not(.batch-toggle) { pointer-events: none; }
+
+.history-item.batch-mode .batch-toggle {
+    position: absolute;
+    right: 12px;
+    bottom: 13px;
+    z-index: 6;
+    display: grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 2px;
+    border-radius: 50px;
+    border: 1px solid color-mix(in srgb, var(--text-primary) 36%, transparent);
+    background: transparent;
+    color: var(--button-active-filled-color);
+    font: 600 11px/1 var(--font-main);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+
+/* Compact cards have no footer space. Fade only the end underneath the
+   badge, without narrowing the preview or changing where lines wrap. */
+.history-item.compact.batch-mode .batch-toggle {
+    right: 5px;
+    bottom: 3px;
+}
+.history-item.compact.batch-mode .content-preview {
+    --badge-space: 17px;
+    mask-image: linear-gradient(to bottom, black 46%, transparent 51%),
+        linear-gradient(to left, transparent var(--badge-space), black calc(var(--badge-space) + 9px));
+}
+.history-item.compact[data-batch-long-index] .content-preview { --badge-space: 32px; }
+
+.history-item.batch-mode:hover .batch-toggle { border-color: var(--accent-color); }
+.history-item.batch-mode .batch-toggle:disabled { cursor: wait; }
+.history-item.batch-mode .batch-toggle[aria-pressed="true"] {
+    background: var(--accent-color);
+    border-color: var(--accent-color);
+}
+
+.history-item.batch-mode .batch-toggle:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 2px;
+}
+
+.batch-header + .main-content .history-item.batch-mode:hover { background: var(--line-soft) !important; }
+.batch-header + .main-content .history-item.batch-mode.batch-selected {
+    background: rgba(var(--accent-color-rgb), .085) !important;
+}
+
+.batch-header + .main-content .history-item.batch-mode.batch-selected:hover {
+    background: rgba(var(--accent-color-rgb), .13) !important;
+}

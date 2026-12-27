@@ -8,6 +8,7 @@ pub enum AppError {
     Network(String),
     Internal(String),
     Validation(String),
+    ShortcutInUse,
     Encryption(String),
 }
 
@@ -21,6 +22,7 @@ impl fmt::Display for AppError {
             AppError::Network(e) => write!(f, "网络错误: {}", e),
             AppError::Internal(e) => write!(f, "内部系统错误: {}", e),
             AppError::Validation(e) => write!(f, "验证错误: {}", e),
+            AppError::ShortcutInUse => write!(f, "shortcut_in_use"),
             AppError::Encryption(e) => write!(f, "加密错误: {}", e),
         }
     }

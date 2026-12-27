@@ -1,20 +1,22 @@
 import { useEffect, useState } from "react";
 import type { ComponentType, ReactNode } from "react";
+import { emitTo } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { useSettingsStore } from "../../../../shared/store/settingsStore";
+import { caption } from "../settingsCatalog";
 import SettingsSelect from "../SettingsSelect";
+import { SettingSwitch } from "./GeneralSettingsGroup";
+import "./ClipboardOptions.css";
 
 interface LabelWithHintProps {
-    label: string;
-    hint?: string | ReactNode;
     hintKey: string;
 }
 
 interface ClipboardSettingsGroupProps {
     t: (key: string) => string;
-    collapsed: boolean;
-    onToggle: () => void;
+    section: "history" | "paste" | "shortcuts" | "privacy";
     LabelWithHint: ComponentType<LabelWithHintProps>;
     persistent: boolean;
     setPersistent: (val: boolean) => void;
@@ -78,709 +80,292 @@ interface ClipboardSettingsGroupProps {
     appSettings: Record<string, string>;
 }
 
+const settingLabels = (key: string) => ({
+    "aria-labelledby": `setting-title-${key}`,
+    "aria-describedby": `setting-help-${key}`
+});
+
 const ClipboardSettingsGroup = (props: ClipboardSettingsGroupProps) => {
-    // const searchHotkeyParts = props.searchHotkey ? props.searchHotkey.split('+') : [];
-    const [persistentLimitDraft, setPersistentLimitDraft] = useState(
-        props.persistentLimit.toString()
-    );
+    const { t, section, LabelWithHint, setIsRecording, setIsRecordingRich, setIsRecordingSequential } = props;
+    const language = useSettingsStore(s => s.language);
+    const [limitDraft, setLimitDraft] = useState(String(props.persistentLimit));
 
     useEffect(() => {
-        setPersistentLimitDraft(props.persistentLimit.toString());
+        setLimitDraft(String(props.persistentLimit));
     }, [props.persistentLimit, props.persistentLimitEnabled]);
 
-    const commitPersistentLimit = (rawValue?: string) => {
-        const source = rawValue ?? persistentLimitDraft;
-        const parsed = parseInt(source, 10);
-        if (!Number.isFinite(parsed)) {
-            setPersistentLimitDraft(props.persistentLimit.toString());
-            return;
-        }
-        const clamped = Math.max(50, Math.min(99999, parsed));
-        props.setPersistentLimit(clamped);
-        props.saveAppSetting('persistent_limit', clamped.toString());
-        if (clamped.toString() !== source) {
-            setPersistentLimitDraft(clamped.toString());
-        }
+    // A hidden recorder must not capture the next keystroke in a different settings page.
+    useEffect(() => () => {
+        setIsRecording(false);
+        setIsRecordingRich(false);
+        setIsRecordingSequential(false);
+    }, [section, setIsRecording, setIsRecordingRich, setIsRecordingSequential]);
+
+    const reportFailure = () => {
+        const message = caption(["设置保存失败，请重试", "設定儲存失敗，請重試", "Could not save the setting. Please try again."], language);
+        void emitTo("main", "toast", message).catch(console.error);
     };
 
-    return (
-        <div className={`settings-group ${props.collapsed ? 'collapsed' : ''}`}>
-            <div className="group-header" onClick={props.onToggle}>
-                <h3 style={{ margin: 0 }}>{props.t('clipboard_settings')}</h3>
-                {props.collapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
-            </div>
-            {!props.collapsed && (
-                <div className="group-content">
-                    <div className="setting-item">
-                        <props.LabelWithHint
-                            label={props.t('persistent_storage')}
-                            hint={props.t('persistent_hint')}
-                            hintKey="persistent_storage"
-                        />
-                        <label className="switch">
-                            <input
-                                className="cb"
-                                type="checkbox"
-                                checked={props.persistent}
-                                onChange={(e) => props.setPersistent(e.target.checked)}
-                            />
-                            <div className="toggle"><div className="left" /><div className="right" /></div>
-                        </label>
-                    </div>
-                    {props.persistent && (
-                        <>
-                            <div className="setting-item">
-                                <props.LabelWithHint
-                                    label={props.t('persistent_limit_enabled')}
-                                    hint={props.t('persistent_limit_enabled_hint')}
-                                    hintKey="persistent_limit_enabled"
-                                />
-                                <label className="switch">
-                                    <input
-                                        className="cb"
-                                        type="checkbox"
-                                        checked={props.persistentLimitEnabled}
-                                        onChange={(e) => {
-                                            props.setPersistentLimitEnabled(e.target.checked);
-                                            props.saveAppSetting('persistent_limit_enabled', e.target.checked.toString());
-                                        }}
-                                    />
-                                    <div className="toggle"><div className="left" /><div className="right" /></div>
-                                </label>
-                            </div>
-                            {props.persistentLimitEnabled && (
-                                <div className="setting-item">
-                                    <props.LabelWithHint
-                                        label={props.t('persistent_limit')}
-                                        hint={props.t('persistent_limit_hint')}
-                                        hintKey="persistent_limit"
-                                    />
-                                    <input
-                                        type="number"
-                                        value={persistentLimitDraft}
-                                        onFocus={(e) => {
-                                            e.target.select();
-                                            invoke("focus_clipboard_window").catch(console.error);
-                                        }}
-                                        onChange={(e) => {
-                                            const next = e.target.value;
-                                            if (next === "") {
-                                                setPersistentLimitDraft("");
-                                                return;
-                                            }
-                                            if (!/^\d+$/.test(next)) return;
-                                            setPersistentLimitDraft(next);
-                                        }}
-                                        onBlur={() => {
-                                            commitPersistentLimit();
-                                        }}
-                                        onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
-                                                commitPersistentLimit(e.currentTarget.value);
-                                                e.currentTarget.blur();
-                                            }
-                                        }}
-                                        style={{
-                                            width: '90px',
-                                            padding: '4px 8px',
-                                            borderRadius: '4px',
-                                            border: '1px solid var(--border-color)',
-                                            background: 'var(--input-bg)',
-                                            color: 'var(--text-color)',
-                                            fontSize: '14px'
-                                        }}
-                                    />
-                                </div>
-                            )}
-                        </>
-                    )}
-                    <div className="setting-item">
-                        <props.LabelWithHint
-                            label={props.t('merge_duplicates')}
-                            hint={props.t('merge_duplicates_hint') || "Time limit to prevent accidental multiple copies"}
-                            hintKey="merge_duplicates"
-                        />
-                        <label className="switch">
-                            <input
-                                className="cb"
-                                type="checkbox"
-                                checked={props.deduplicate}
-                                onChange={(e) => props.setDeduplicate(e.target.checked)}
-                            />
-                            <div className="toggle"><div className="left" /><div className="right" /></div>
-                        </label>
-                    </div>
-                    {['clean_link_tracking', 'merge_pdf_lines'].map(setting => (
-                        <div className="setting-item copy-cleanup" key={setting}>
-                            <props.LabelWithHint
-                                label={props.t(setting)}
-                                hint={props.t(`${setting}_hint`)}
-                                hintKey={setting}
-                            />
-                            <label className="switch">
-                                <input
-                                    className="cb"
-                                    type="checkbox"
-                                    aria-label={props.t(setting)}
-                                    checked={props.appSettings[`app.${setting}`] !== 'false'}
-                                    onChange={(e) => props.saveAppSetting(setting, String(e.target.checked))}
-                                />
-                                <div className="toggle"><div className="left" /><div className="right" /></div>
-                            </label>
-                        </div>
-                    ))}
-                    <div className="setting-item">
-                        <div className="item-label-group">
-                            <span className="item-label">{props.t('capture_files')}</span>
-                        </div>
-                        <label className="switch">
-                            <input
-                                className="cb"
-                                type="checkbox"
-                                checked={props.captureFiles}
-                                onChange={(e) => props.setCaptureFiles(e.target.checked)}
-                            />
-                            <div className="toggle"><div className="left" /><div className="right" /></div>
-                        </label>
-                    </div>
-                    <div className="setting-item">
-                        <props.LabelWithHint
-                            label={props.t('capture_rich_text') || '捕获富文本'}
-                            hint={props.t('capture_rich_text_hint') || '开启后可记录富文本并支持双击带格式粘贴'}
-                            hintKey="capture_rich_text"
-                        />
-                        <label className="switch">
-                            <input
-                                className="cb"
-                                type="checkbox"
-                                checked={props.captureRichText}
-                                onChange={(e) => {
-                                    const val = e.target.checked;
-                                    props.setCaptureRichText(val);
-                                }}
-                            />
-                            <div className="toggle"><div className="left" /><div className="right" /></div>
-                        </label>
-                    </div>
-                    <div className="setting-item">
-                        <props.LabelWithHint
-                            label={props.t('rich_text_snapshot_preview') || '富文本快照预览'}
-                            hint={props.t('rich_text_snapshot_preview_hint') || '开启后将富文本转换为内存快照图用于条目与悬浮预览'}
-                            hintKey="rich_text_snapshot_preview"
-                        />
-                        <label className="switch">
-                            <input
-                                className="cb"
-                                type="checkbox"
-                                checked={props.richTextSnapshotPreview}
-                                onChange={(e) => {
-                                    const val = e.target.checked;
-                                    props.setRichTextSnapshotPreview(val);
-                                    props.saveAppSetting('rich_text_snapshot_preview', String(val));
-                                }}
-                            />
-                            <div className="toggle"><div className="left" /><div className="right" /></div>
-                        </label>
-                    </div>
+    const commitLimit = () => {
+        const value = parseInt(limitDraft, 10);
+        if (!Number.isFinite(value)) {
+            setLimitDraft(String(props.persistentLimit));
+            return;
+        }
+        const limit = Math.max(50, Math.min(99999, value));
+        setLimitDraft(String(limit));
+        if (limit === props.persistentLimit) return;
+        props.setPersistentLimit(limit);
+        props.saveAppSetting("persistent_limit", String(limit));
+    };
 
-                    <div className="setting-item">
-                        <props.LabelWithHint
-                            label={props.t('auto_hide_tags') || '自动隐藏标签'}
-                            hint={props.t('auto_hide_tags_hint')}
-                            hintKey="auto_hide_tags"
-                        />
-                        <label className="switch">
-                            <input
-                                className="cb"
-                                type="checkbox"
-                                checked={props.autoHideTags}
-                                onChange={(e) => {
-                                    const val = e.target.checked;
-                                    props.setAutoHideTags(val);
-                                    props.saveAppSetting('auto_hide_tags', String(val));
-                                }}
-                            />
-                            <div className="toggle"><div className="left" /><div className="right" /></div>
-                        </label>
-                    </div>
+    const toggle = (key: string, checked: boolean, change: (value: boolean) => void) => (
+        <div className="setting-item" data-setting={key}>
+            <LabelWithHint hintKey={key} />
+            <SettingSwitch hintKey={key} checked={checked} onChange={change} />
+        </div>
+    );
 
-                    <div className="setting-item">
-                        <props.LabelWithHint
-                            label={props.t('pinned_collapsed') || '折叠置顶记录'}
-                            hint={props.t('pinned_collapsed_desc')}
-                            hintKey="pinned_collapsed"
-                        />
-                        <label className="switch">
-                            <input
-                                className="cb"
-                                type="checkbox"
-                                checked={props.pinnedCollapsed}
-                                onChange={(e) => {
-                                    const val = e.target.checked;
-                                    props.setPinnedCollapsed(val);
-                                    props.saveAppSetting('pinned_collapsed', String(val));
-                                }}
-                            />
-                            <div className="toggle"><div className="left" /><div className="right" /></div>
-                        </label>
-                    </div>
+    // Only the settings without their own synchronization hook need an explicit save.
+    const savedToggle = (key: string, checked: boolean, update?: (enabled: boolean) => void) =>
+        toggle(key, checked, enabled => {
+            update?.(enabled);
+            props.saveAppSetting(key, String(enabled));
+        });
 
-
-                    <div className="setting-item">
-                        <div className="item-label-group">
-                            <span className="item-label">{props.t('rich_paste_hotkey_label')}</span>
-                            <span className="hint">
-                                {props.isRecordingRich ? (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                                        <span style={{ color: '#ff9800', fontWeight: 'bold' }}>
-                                            {props.t('win_key_not_recommended')}
-                                        </span>
-                                        <span style={{ fontSize: '11px', opacity: 0.8 }}>
-                                            {props.t('hotkey_recording_esc')}
-                                        </span>
-                                    </div>
-                                ) : props.t('hotkey_click_hint')}
-                            </span>
-                        </div>
-                        <div
-                            className={`key-group ${props.isRecordingRich ? 'recording' : ''}`}
-                            onClick={() => props.setIsRecordingRich(true)}
-                            tabIndex={0}
-                            onKeyDown={(e) => {
-                                if (!props.isRecordingRich) return;
-                                e.preventDefault();
-                                e.stopPropagation();
-
-                                if (e.key === 'Escape') {
-                                    props.setIsRecordingRich(false);
-                                    return;
-                                }
-
-                                const modifiers = [];
-                                if (e.ctrlKey) modifiers.push('Ctrl');
-                                if (e.shiftKey) modifiers.push('Shift');
-                                if (e.altKey) modifiers.push('Alt');
-
-                                const key = e.key.toUpperCase();
-                                if (['CONTROL', 'SHIFT', 'ALT', 'META'].includes(key)) return;
-
-                                const newHotkey = [...modifiers, key].join('+');
-                                props.updateRichPasteHotkey(newHotkey);
-                            }}
-                        >
-                            {props.isRecordingRich ? (
-                                <div className="key-cap" style={{ width: '8em' }}>{props.t('waiting_for_input')}</div>
-                            ) : (
-                                (props.richPasteHotkey || '').split('+').filter(Boolean).map((k, i) => (
-                                    <div key={i} className="key-cap">{k}</div>
-                                ))
-                            )}
-                            {!props.isRecordingRich && !props.richPasteHotkey && (
-                                <div className="key-cap" style={{ opacity: 0.5 }}>{props.t('not_set')}</div>
-                            )}
-                        </div>
-                    </div>
-                    <div className="setting-item">
-                        <div className="item-label-group">
-                            <span className="item-label">{props.t('delete_after_paste')}</span>
-                        </div>
-                        <label className="switch">
-                            <input
-                                className="cb"
-                                type="checkbox"
-                                checked={props.deleteAfterPaste}
-                                onChange={(e) => {
-                                    const val = e.target.checked;
-                                    props.setDeleteAfterPaste(val);
-                                    props.saveAppSetting('delete_after_paste', String(val));
-                                }}
-                            />
-                            <div className="toggle"><div className="left" /><div className="right" /></div>
-                        </label>
-                    </div>
-                    <div className="setting-item">
-                        <props.LabelWithHint
-                            label={props.t('move_to_top_after_paste')}
-                            hint={props.t('move_to_top_after_paste_hint')}
-                            hintKey="move_to_top_after_paste"
-                        />
-                        <label className="switch">
-                            <input
-                                className="cb"
-                                type="checkbox"
-                                checked={props.moveToTopAfterPaste}
-                                onChange={(e) => {
-                                    const val = e.target.checked;
-                                    props.setMoveToTopAfterPaste(val);
-                                    props.saveAppSetting('move_to_top_after_paste', String(val));
-                                }}
-                            />
-                            <div className="toggle"><div className="left" /><div className="right" /></div>
-                        </label>
-                    </div>
-                    <div className="setting-item">
-                        <props.LabelWithHint
-                            label={props.t('quick_paste_enabled_label')}
-                            hint={props.t('quick_paste_enabled_hint')}
-                            hintKey="quick_paste_enabled"
-                        />
-                        <label className="switch">
-                            <input
-                                className="cb"
-                                type="checkbox"
-                                checked={props.quickPasteEnabled}
-                                onChange={(e) => {
-                                    const val = e.target.checked;
-                                    props.setQuickPasteEnabled(val);
-                                    props.saveAppSetting('quick_paste_enabled', String(val));
-                                }}
-                            />
-                            <div className="toggle"><div className="left" /><div className="right" /></div>
-                        </label>
-                    </div>
-
-                    <div className="setting-item">
-                        <props.LabelWithHint
-                            label={props.t('sequential_paste_mode')}
-                            hint={props.t('sequential_paste_hint')}
-                            hintKey="sequential_paste_mode"
-                        />
-                        <label className="switch">
-                            <input
-                                className="cb"
-                                type="checkbox"
-                                checked={props.sequentialMode}
-                                aria-label={props.t('sequential_paste_mode')}
-                                onChange={(e) => props.setSequentialModeState(e.target.checked)}
-                            />
-                            <div className="toggle"><div className="left" /><div className="right" /></div>
-                        </label>
-                    </div>
-
-                    <div className="setting-item">
-                        <div className="item-label-group">
-                            <span className="item-label">{props.t('sequential_paste_hotkey_label')}</span>
-                            <span className="hint">
-                                {props.isRecordingSequential ? (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                                        <span style={{ color: '#ff9800', fontWeight: 'bold' }}>
-                                            {props.t('win_key_not_recommended')}
-                                        </span>
-                                        <span style={{ fontSize: '11px', opacity: 0.8 }}>
-                                            {props.t('hotkey_recording_esc')}
-                                        </span>
-                                    </div>
-                                ) : props.t('hotkey_click_hint')}
-                            </span>
-                        </div>
-                        <div
-                            className={`key-group ${props.isRecordingSequential ? 'recording' : ''}`}
-                            onClick={() => props.setIsRecordingSequential(true)}
-                            tabIndex={0}
-                            onKeyDown={(e) => {
-                                if (!props.isRecordingSequential) return;
-                                e.preventDefault();
-                                e.stopPropagation();
-
-                                if (e.key === 'Escape') {
-                                    props.setIsRecordingSequential(false);
-                                    return;
-                                }
-
-                                const modifiers = [];
-                                if (e.ctrlKey) modifiers.push('Ctrl');
-                                if (e.shiftKey) modifiers.push('Shift');
-                                if (e.altKey) modifiers.push('Alt');
-
-                                const key = e.key.toUpperCase();
-                                if (['CONTROL', 'SHIFT', 'ALT', 'META'].includes(key)) return;
-
-                                const newHotkey = [...modifiers, key].join('+');
-                                props.updateSequentialHotkey(newHotkey);
-                            }}
-                        >
-                            {props.isRecordingSequential ? (
-                                <div className="key-cap" style={{ width: '8em' }}>{props.t('waiting_for_input')}</div>
-                            ) : (
-                                (props.sequentialHotkey || '').split('+').filter(Boolean).map((k, i) => (
-                                    <div key={i} className="key-cap">{k}</div>
-                                ))
-                            )}
-                            {!props.isRecordingSequential && !props.sequentialHotkey && (
-                                <div className="key-cap" style={{ opacity: 0.5 }}>{props.t('not_set')}</div>
-                            )}
-                        </div>
-                    </div>
-
-                    <div className="setting-item">
-                        <props.LabelWithHint
-                            label={props.t('paste_method')}
-                            hint={props.t(`paste_method_${props.pasteMethod}_hint`)}
-                            hintKey="paste_method"
-                        />
-                        <SettingsSelect
-                            value={props.pasteMethod}
-                            placeholder={props.t('paste_method')}
-                            options={[
-                                { value: 'shift_insert', label: props.t('paste_method_shift_insert') },
-                                { value: 'ctrl_v', label: props.t('paste_method_ctrl_v') },
-                                { value: 'game_mode', label: props.t('paste_method_game_mode') },
-                            ]}
-                            onChange={async (val) => {
-                                if (val === 'game_mode') {
-                                    try {
-                                        const isAdmin = await invoke<boolean>("check_is_admin");
-                                        if (!isAdmin) {
-                                            const confirmed = await ask(
-                                                props.t('game_mode_admin_required') || "Game Mode requires Administrator privileges to work correctly with games (especially for IME/Input handling). Restart as Admin now?",
-                                                {
-                                                    title: props.t('admin_required') || "Administrator Required",
-                                                    kind: 'warning'
-                                                }
-                                            );
-
-                                            if (confirmed) {
-                                                // Save the setting BEFORE restarting so it persists
-                                                await invoke("save_setting", { key: 'app.paste_method', value: 'game_mode' });
-                                                await invoke("restart_as_admin");
-                                                return; // App will restart, no need to set state
-                                            } else {
-                                                // User declined, do not change setting
-                                                return;
-                                            }
-                                        }
-                                    } catch (err) {
-                                        console.error("Failed to check admin status:", err);
-                                    }
-                                }
-
-                                props.setPasteMethod(val);
-                                invoke("save_setting", { key: 'app.paste_method', value: val }).catch(console.error);
-                            }}
-                        />
-                    </div>
-
-                    <div className="setting-item">
-                        <props.LabelWithHint
-                            label={props.t('privacy_protection')}
-                            hint={props.t('privacy_protection_hint')}
-                            hintKey="privacy_protection"
-                        />
-                        <label className="switch">
-                            <input
-                                className="cb"
-                                type="checkbox"
-                                checked={props.privacyProtection}
-                                onChange={(e) => {
-                                    const val = e.target.checked;
-                                    props.setPrivacyProtection(val);
-                                    invoke('set_privacy_protection', { enabled: val }).catch(console.error);
-                                }}
-                            />
-                            <div className="toggle"><div className="left" /><div className="right" /></div>
-                        </label>
-                    </div>
-
-                    <div className="setting-item" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '6px' }}>
-                        <div className="settings-subsection-trigger">
-                            <button
-                                type="button"
-                                className="btn-icon"
-                                onClick={() => props.setPrivacyKindsOpen(!props.privacyKindsOpen)}
-                                style={{ width: '24px', height: '24px' }}
-                            >
-                                {props.privacyKindsOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                            </button>
-                            <span className="settings-subsection-title">{props.t('privacy_protection_kinds')}</span>
-                        </div>
-                        {props.privacyKindsOpen && (
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginLeft: '30px' }}>
-                                {[
-                                    { id: 'phone', label: props.t('privacy_kind_phone') },
-                                    { id: 'idcard', label: props.t('privacy_kind_idcard') },
-                                    { id: 'email', label: props.t('privacy_kind_email') },
-                                    { id: 'secret', label: props.t('privacy_kind_secret') },
-                                    { id: 'password', label: props.t('privacy_kind_password') || "Strong Password" },
-                                ].map(opt => {
-                                    const checked = props.privacyProtectionKinds.includes(opt.id);
-                                    return (
-                                        <label key={opt.id} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                            <input
-                                                className="cb"
-                                                type="checkbox"
-                                                checked={checked}
-                                                onChange={(e) => {
-                                                    const next = e.target.checked
-                                                        ? [...props.privacyProtectionKinds, opt.id]
-                                                        : props.privacyProtectionKinds.filter(t => t !== opt.id);
-                                                    props.setPrivacyProtectionKinds(next);
-                                                    invoke('set_privacy_protection_kinds', { kinds: next }).catch(console.error);
-                                                }}
-                                            />
-                                            <span style={{ fontSize: '12px', color: 'var(--text-primary)' }}>{opt.label}</span>
-                                        </label>
-                                    );
-                                })}
-                            </div>
-                        )}
-                    </div>
-
-                    <div className="setting-item" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '6px' }}>
-                        <div className="settings-subsection-trigger">
-                            <button
-                                type="button"
-                                className="btn-icon"
-                                onClick={() => props.setPrivacyRulesOpen(!props.privacyRulesOpen)}
-                                style={{ width: '24px', height: '24px' }}
-                            >
-                                {props.privacyRulesOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                            </button>
-                            <div className="settings-subsection-label">
-                                <props.LabelWithHint
-                                    label={props.t('privacy_protection_custom_rules')}
-                                    hint={props.t('privacy_protection_custom_rules_hint')}
-                                    hintKey="privacy_protection_custom_rules"
-                                />
-                            </div>
-                        </div>
-                        {props.privacyRulesOpen && (
-                            <textarea
-                                className="search-input"
-                                style={{ width: 'calc(100% - 30px)', maxWidth: '100%', minHeight: '80px', padding: '8px', borderRadius: '0', marginLeft: '30px', boxSizing: 'border-box' }}
-                                placeholder={props.t('privacy_protection_custom_rules_placeholder')}
-                                value={props.privacyProtectionCustomRules}
-                                onFocus={() => invoke("focus_clipboard_window").catch(console.error)}
-                                onChange={(e) => {
-                                    const val = e.target.value;
-                                    props.setPrivacyProtectionCustomRules(val);
-                                    invoke('set_privacy_protection_custom_rules', { rules: val }).catch(console.error);
-                                }}
-                            />
-                        )}
-                    </div>
-
-                    <div className="setting-item">
-                        <div className="item-label-group">
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <span className="item-label">{props.t('global_hotkey')}</span>
-                            </div>
-                            <span className="hint">
-                                {props.isRecording ? (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                                        <span style={{ color: '#ff9800', fontWeight: 'bold' }}>
-                                            {props.t('win_key_not_recommended')}
-                                        </span>
-                                        <span style={{ fontSize: '11px', opacity: 0.8 }}>
-                                            {props.t('hotkey_recording_esc')}
-                                        </span>
-                                    </div>
-                                ) : props.t('hotkey_click_hint')}
-                            </span>
-                        </div>
-
-                        <div
-                            className={`key-group ${props.isRecording ? 'recording' : ''}`}
-                            onClick={() => !props.registryWinVEnabled && props.setIsRecording(true)}
-                            style={{ cursor: props.registryWinVEnabled ? 'not-allowed' : 'pointer', opacity: props.registryWinVEnabled ? 0.6 : 1 }}
-                            tabIndex={0}
-                            onKeyDown={(e) => {
-                                if (!props.isRecording) return;
-                                e.preventDefault();
-                                e.stopPropagation();
-
-                                if (e.key === 'Escape') {
-                                    props.setIsRecording(false);
-                                    return;
-                                }
-
-                                if (e.metaKey) return; // 禁用录制任何 Win+ 组合键
-
-                                const modifiers = [];
-                                if (e.ctrlKey) modifiers.push('Ctrl');
-                                if (e.shiftKey) modifiers.push('Shift');
-                                if (e.altKey) modifiers.push('Alt');
-
-                                const key = e.key.toUpperCase();
-                                if (['CONTROL', 'SHIFT', 'ALT', 'META'].includes(key)) return;
-
-                                const newHotkey = [...modifiers, key].join('+');
-                                props.updateHotkey(newHotkey);
-                            }}
-                        >
-                            {props.isRecording ? (
-                                <div className="key-cap" style={{ width: '8em' }}>{props.t('waiting_for_input')}</div>
-                            ) : (
-                                props.hotkeyParts.length > 0 ? (
-                                    props.hotkeyParts.map((k, i) => (
-                                        <div key={i} className="key-cap">{k}</div>
-                                    ))
-                                ) : (
-                                    <div className="key-cap" style={{ width: '8em', opacity: 0.5 }}>{props.t('not_set')}</div>
-                                )
-                            )}
-                        </div>
-                    </div>
-
-                    <div className="setting-item">
-                        <props.LabelWithHint
-                            label={props.t('use_win_v_shortcut')}
-                            hint={props.t('use_win_v_shortcut_hint')}
-                            hintKey="use_win_v_shortcut"
-                        />
-                        <label className="switch">
-                            <input
-                                className="cb"
-                                type="checkbox"
-                                checked={props.registryWinVEnabled}
-                                onChange={async (e) => {
-                                    const enabled = e.target.checked;
-                                    props.setRegistryWinVEnabled(enabled);
-                                    try {
-                                        await invoke("save_setting", { key: 'app.use_win_v_shortcut', value: String(enabled) });
-                                        let targetHotkey = "Alt+C";
-                                        if (enabled) {
-                                            if (props.hotkey && props.hotkey !== "Win+V") {
-                                                props.saveAppSetting('pre_win_v_hotkey', props.hotkey);
-                                            }
-                                            targetHotkey = "Win+V";
-                                        } else {
-                                            const savedPreHotkey = props.appSettings['app.pre_win_v_hotkey'];
-                                            if (savedPreHotkey && savedPreHotkey !== "Win+V") {
-                                                targetHotkey = savedPreHotkey;
-                                            }
-                                        }
-
-                                        await props.updateHotkey(targetHotkey);
-                                    } catch (err) {
-                                        console.error(err);
-                                        props.setRegistryWinVEnabled(!enabled); // 操作失败，回退开关状态
-                                    }
-                                }}
-                            />
-                            <div className="toggle"><div className="left" /><div className="right" /></div>
-                        </label>
-                    </div>
-
-                    <div className="setting-item">
-                        <props.LabelWithHint
-                            label={props.t('disable_hotkeys_fullscreen')}
-                            hint={props.t('disable_hotkeys_fullscreen_hint')}
-                            hintKey="disable_hotkeys_fullscreen"
-                        />
-                        <label className="switch">
-                            <input
-                                className="cb"
-                                type="checkbox"
-                                aria-label={props.t('disable_hotkeys_fullscreen')}
-                                checked={props.appSettings['app.disable_hotkeys_fullscreen'] === 'true'}
-                                onChange={(e) => props.saveAppSetting('disable_hotkeys_fullscreen', String(e.target.checked))}
-                            />
-                            <div className="toggle"><div className="left" /><div className="right" /></div>
-                        </label>
-                    </div>
+    const shortcut = (
+        key: "hotkey" | "sequential_hotkey" | "rich_paste_hotkey",
+        keys: string[],
+        recording: boolean,
+        setRecording: (value: boolean) => void,
+        update: (value: string) => void,
+    ) => (
+        <div className="setting-item column" data-setting={key}>
+            <LabelWithHint hintKey={key} />
+            <button
+                type="button"
+                className={`clipboard-shortcut${recording ? " recording" : ""}`}
+                disabled={key === "hotkey" && props.registryWinVEnabled}
+                {...settingLabels(key)}
+                aria-pressed={recording}
+                onClick={() => {
+                    setIsRecording(false);
+                    setIsRecordingSequential(false);
+                    setIsRecordingRich(false);
+                    if (!recording) setRecording(true);
+                }}
+                onKeyDown={e => {
+                    if (!recording) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (e.key === "Escape") {
+                        setRecording(false);
+                        return;
+                    }
+                    if (key === "hotkey" && e.metaKey) return;
+                    const pressed = e.key.toUpperCase();
+                    if (["CONTROL", "SHIFT", "ALT", "META"].includes(pressed)) return;
+                    const modifiers = [];
+                    if (e.ctrlKey) modifiers.push("Ctrl");
+                    if (e.shiftKey) modifiers.push("Shift");
+                    if (e.altKey) modifiers.push("Alt");
+                    update([...modifiers, pressed].join("+"));
+                }}
+            >
+                {recording || keys.length === 0
+                    ? <span className="shortcut-status">{t(recording ? "waiting_for_input" : "not_set")}</span>
+                    : keys.map((part, i) => <kbd key={i}>{part}</kbd>)}
+            </button>
+            {recording && (
+                <div className="clipboard-recording-help" role="status">
+                    {t("hotkey_recording_esc")} · {t("win_key_not_recommended")}
                 </div>
             )}
         </div>
+    );
+
+    const changePasteMethod = async (value: string) => {
+        try {
+            if (value === "game_mode" && !await invoke<boolean>("check_is_admin")) {
+                const approved = await ask(t("game_mode_admin_required"), { title: t("admin_required"), kind: "warning" });
+                if (!approved) return;
+                // The elevated process reads the saved setting when it starts.
+                await invoke("save_setting", { key: "app.paste_method", value });
+                await invoke("restart_as_admin");
+                return;
+            }
+            await invoke("save_setting", { key: "app.paste_method", value });
+            props.setPasteMethod(value);
+        } catch {
+            reportFailure();
+        }
+    };
+
+    const changeWinV = async (enabled: boolean) => {
+        const previous = props.appSettings["app.pre_win_v_hotkey"];
+        const restored = previous && previous !== "Win+V" ? previous : "Alt+C";
+        const target = enabled ? "Win+V" : restored;
+        if (props.checkHotkeyConflict(target, "main")) return;
+        setIsRecording(false);
+        props.setRegistryWinVEnabled(enabled);
+        try {
+            await invoke("save_setting", { key: "app.use_win_v_shortcut", value: String(enabled) });
+            if (enabled && props.hotkey && props.hotkey !== "Win+V") {
+                await props.saveAppSetting("pre_win_v_hotkey", props.hotkey);
+            }
+            await props.updateHotkey(target);
+        } catch {
+            props.setRegistryWinVEnabled(!enabled);
+            reportFailure();
+        }
+    };
+
+    const privacyDetails = (
+        key: string, open: boolean, setOpen: (value: boolean) => void, children: ReactNode
+    ) => (
+        <div className="setting-item column" data-setting={key}>
+            <div className="clipboard-privacy-header">
+                <LabelWithHint hintKey={key} />
+                <button type="button" className="btn-icon" aria-expanded={open}
+                    {...settingLabels(key)} onClick={() => setOpen(!open)}>
+                    {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                </button>
+            </div>
+            {open && children}
+        </div>
+    );
+
+    if (section === "history") return (
+        <>
+            <h3 className="settings-subtitle">{caption(["历史保存", "儲存紀錄", "Retention"], language)}</h3>
+            {toggle("persistent", props.persistent, props.setPersistent)}
+            {props.persistent && savedToggle("persistent_limit_enabled", props.persistentLimitEnabled, props.setPersistentLimitEnabled)}
+            {props.persistent && props.persistentLimitEnabled && (
+                <div className="setting-item" data-setting="persistent_limit">
+                    <LabelWithHint hintKey="persistent_limit" />
+                    <input
+                        type="number"
+                        className="clipboard-history-limit"
+                        min={50}
+                        max={99999}
+                        {...settingLabels("persistent_limit")}
+                        value={limitDraft}
+                        onFocus={e => {
+                            e.currentTarget.select();
+                            invoke("focus_clipboard_window").catch(console.error);
+                        }}
+                        onChange={e => {
+                            const value = e.currentTarget.value;
+                            if (/^\d*$/.test(value)) setLimitDraft(value);
+                        }}
+                        onBlur={commitLimit}
+                        onKeyDown={e => {
+                            if (e.key === "Enter") {
+                                e.preventDefault();
+                                e.currentTarget.blur();
+                            }
+                        }}
+                    />
+                </div>
+            )}
+
+            <h3 className="settings-subtitle">{caption(["记录内容", "記錄內容", "What to capture"], language)}</h3>
+            {toggle("capture_files", props.captureFiles, props.setCaptureFiles)}
+            {toggle("capture_rich_text", props.captureRichText, props.setCaptureRichText)}
+            {savedToggle("rich_text_snapshot_preview", props.richTextSnapshotPreview, props.setRichTextSnapshotPreview)}
+
+            <h3 className="settings-subtitle">{caption(["复制时自动处理", "複製時自動處理", "On copy"], language)}</h3>
+            {toggle("deduplicate", props.deduplicate, props.setDeduplicate)}
+            {savedToggle("clean_link_tracking", props.appSettings["app.clean_link_tracking"] !== "false")}
+            {savedToggle("merge_pdf_lines", props.appSettings["app.merge_pdf_lines"] !== "false")}
+
+            <h3 className="settings-subtitle">{caption(["列表显示", "清單顯示", "List display"], language)}</h3>
+            {savedToggle("auto_hide_tags", props.autoHideTags, props.setAutoHideTags)}
+            {savedToggle("pinned_collapsed", props.pinnedCollapsed, props.setPinnedCollapsed)}
+        </>
+    );
+
+    if (section === "paste") return (
+        <>
+            <div className="setting-item column" data-setting="paste_method">
+                <LabelWithHint hintKey="paste_method" />
+                <SettingsSelect
+                    value={props.pasteMethod}
+                    placeholder={t("paste_method")}
+                    options={["shift_insert", "ctrl_v", "game_mode"].map(value => ({
+                        value, label: t(`paste_method_${value}`)
+                    }))}
+                    onChange={changePasteMethod}
+                />
+            </div>
+
+            <h3 className="settings-subtitle">{caption(["粘贴后", "貼上後", "After pasting"], language)}</h3>
+            {savedToggle("delete_after_paste", props.deleteAfterPaste, props.setDeleteAfterPaste)}
+            {savedToggle("move_to_top_after_paste", props.moveToTopAfterPaste, props.setMoveToTopAfterPaste)}
+
+            <h3 className="settings-subtitle">{caption(["快捷粘贴", "快速貼上", "Paste shortcuts"], language)}</h3>
+            {savedToggle("quick_paste_enabled", props.quickPasteEnabled, props.setQuickPasteEnabled)}
+            {toggle("sequential_mode", props.sequentialMode, props.setSequentialModeState)}
+            {shortcut("sequential_hotkey", props.sequentialHotkey.split("+").filter(Boolean),
+                props.isRecordingSequential, setIsRecordingSequential, props.updateSequentialHotkey)}
+            {shortcut("rich_paste_hotkey", props.richPasteHotkey.split("+").filter(Boolean),
+                props.isRecordingRich, setIsRecordingRich, props.updateRichPasteHotkey)}
+        </>
+    );
+
+    if (section === "shortcuts") return (
+        <>
+            {shortcut("hotkey", props.hotkeyParts, props.isRecording, setIsRecording, props.updateHotkey)}
+            {toggle("use_win_v_shortcut", props.registryWinVEnabled, changeWinV)}
+            {savedToggle("disable_hotkeys_fullscreen", props.appSettings["app.disable_hotkeys_fullscreen"] === "true")}
+        </>
+    );
+
+    return (
+        <>
+            {toggle("privacy_protection", props.privacyProtection, enabled => {
+                invoke("set_privacy_protection", { enabled })
+                    .then(() => props.setPrivacyProtection(enabled)).catch(reportFailure);
+            })}
+            {privacyDetails("privacy_protection_kinds", props.privacyKindsOpen, props.setPrivacyKindsOpen,
+                <div className="clipboard-privacy-kinds" role="group" {...settingLabels("privacy_protection_kinds")}>
+                    {["phone", "idcard", "email", "secret", "password"].map(kind => (
+                        <label key={kind}>
+                            <input
+                                type="checkbox"
+                                checked={props.privacyProtectionKinds.includes(kind)}
+                                onChange={e => {
+                                    const kinds = e.currentTarget.checked
+                                        ? [...props.privacyProtectionKinds, kind]
+                                        : props.privacyProtectionKinds.filter(value => value !== kind);
+                                    props.setPrivacyProtectionKinds(kinds);
+                                    invoke("set_privacy_protection_kinds", { kinds }).catch(() => {
+                                        props.setPrivacyProtectionKinds(props.privacyProtectionKinds);
+                                        reportFailure();
+                                    });
+                                }}
+                            />
+                            {t(`privacy_kind_${kind}`)}
+                        </label>
+                    ))}
+                </div>
+            )}
+            {privacyDetails("privacy_protection_custom_rules", props.privacyRulesOpen, props.setPrivacyRulesOpen,
+                <textarea
+                    className="clipboard-privacy-rules"
+                    rows={4}
+                    {...settingLabels("privacy_protection_custom_rules")}
+                    placeholder={t("privacy_protection_custom_rules_placeholder")}
+                    value={props.privacyProtectionCustomRules}
+                    onFocus={() => invoke("focus_clipboard_window").catch(console.error)}
+                    onChange={e => {
+                        const rules = e.currentTarget.value;
+                        props.setPrivacyProtectionCustomRules(rules);
+                        invoke("set_privacy_protection_custom_rules", { rules }).catch(reportFailure);
+                    }}
+                />
+            )}
+        </>
     );
 };
 

@@ -1,80 +1,33 @@
-import { ChevronDown, ChevronRight } from "lucide-react";
-import type { DefaultAppsMap, InstalledAppOption } from "../../../app/types";
+import { ChevronRight, Code2, FileText, Image, Link2, Video } from "lucide-react";
+import type { SettingsPanelProps } from "../SettingsPanel";
+import { appOptions, caption } from "../settingsCatalog";
+import { valueLabel } from "../settingValues";
 
-interface DefaultAppsSettingsGroupProps {
-    t: (key: string) => string;
-    collapsed: boolean;
-    onToggle: () => void;
-    installedApps: InstalledAppOption[];
-    appSettings: Record<string, string>;
-    defaultApps: DefaultAppsMap;
-    setShowAppSelector: (val: string | null) => void;
-}
+const icons = [FileText, Image, Video, Code2, Link2];
 
-const DefaultAppsSettingsGroup = ({
-    t,
-    collapsed,
-    onToggle,
-    installedApps,
-    appSettings,
-    defaultApps,
-    setShowAppSelector
-}: DefaultAppsSettingsGroupProps) => {
-    const APP_TYPES = ['text', 'image', 'video', 'code', 'url'] as const;
-    const getTypeName = (type: string) => {
-        switch (type) {
-            case "code": return t('type_code');
-            case "link":
-            case "url": return t('type_url');
-            case "file": return t('type_file');
-            case "image": return t('type_image');
-            case "video": return t('type_video');
-            case "rich_text": return t('type_rich_text');
-            default: return t('type_text') || 'Text';
-        }
-    };
-
-    return (
-        <div className={`settings-group ${collapsed ? 'collapsed' : ''}`}>
-            <div className="group-header" onClick={onToggle}>
-                <h3 style={{ margin: 0 }}>{t('default_apps')}</h3>
-                {collapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
-            </div>
-            {!collapsed && (
-                <div className="group-content">
-                    {APP_TYPES.map((type, idx, arr) => (
-                        <div key={type} className={`setting-item column ${idx === arr.length - 1 ? 'no-border' : ''}`}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                                <span className="item-label" style={{ textTransform: 'uppercase', fontSize: '11px', opacity: 0.8 }}>{getTypeName(type)}</span>
-                                <button
-                                    className="btn-icon"
-                                    onClick={() => setShowAppSelector(type)}
-                                    title={t('change_app')}
-                                    style={{ width: 'auto', padding: '4px 12px', fontSize: '10px', textTransform: 'uppercase', height: '24px' }}
-                                >
-                                    {t('change_app')}
-                                </button>
-                            </div>
-
-                            <div onClick={() => setShowAppSelector(type)} className="data-panel" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {appSettings[`app.${type}`]
-                                    ? (() => {
-                                        const path = appSettings[`app.${type}`];
-                                        // Try to find friendly name from installed apps list
-                                        const found = installedApps.find(app => app.value === path);
-                                        if (found) return found.label;
-                                        // Fallback: extract filename without .exe
-                                        const filename = path.split(/[/\\]/).pop() || path;
-                                        return filename.replace(/\.exe$/i, '');
-                                    })()
-                                    : (defaultApps[type] ? `${t('system_default')} (${defaultApps[type].replace(/\.exe$/i, '')})` : t('not_configured'))}
-                            </div>
-                        </div>
-                    ))}
-                </div>
-            )}
+export default function DefaultAppsSettingsGroup(props: SettingsPanelProps & {
+    changes: Map<string, {before: string; after: string}>;
+}) {
+    const { t, language, defaultApps, appSettings, setShowAppSelector, changes } = props;
+    return <>
+        <p className="pref-caption">{t("pref_apps_desc")}</p>
+        <div className="pref-list">
+            {appOptions.map(({ key, label }, index) => {
+                const path = appSettings["app." + key];
+                const defaultApp = defaultApps[key]?.split(/[/\\]/).pop()?.replace(/\.exe$/i, "");
+                const name = valueLabel(props, key, path || "");
+                const change = changes.get(key);
+                const Icon = icons[index];
+                return <button className="pref-row" data-setting={key} key={key} onClick={() => setShowAppSelector(key)}>
+                    <Icon size={16} />
+                    <span className="pref-label">
+                        <strong>{caption(label, language)}</strong>
+                        {change ? <span className="pref-comparison">{change.before && change.before + " → "}<strong>{change.after}</strong></span>
+                          : <small>{!path && defaultApp ? name + " · " + defaultApp : name}</small>}
+                    </span>
+                    <ChevronRight size={15} />
+                </button>;
+            })}
         </div>
-    );
-};
-
-export default DefaultAppsSettingsGroup;
+    </>;
+}

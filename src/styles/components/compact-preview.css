@@ -1,138 +1,97 @@
-body.compact-preview {
-    margin: 0;
-    background: transparent;
-    overflow: hidden;
-}
-
-/* Compact preview uses its own floating card.
-   Reset the global app shell (#root) to avoid an extra outer layer. */
-body.compact-preview #root {
-    width: auto !important;
-    height: auto !important;
-    display: inline-flex !important;
-    flex-direction: column;
-    background: transparent !important;
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-    border: none !important;
-    box-shadow: none !important;
-    border-radius: 0 !important;
-    overflow: visible !important;
-}
-
-body.compact-preview #root::before {
-    content: none !important;
-    display: none !important;
-    background: none !important;
-}
-
-body.compact-preview #root>* {
-    position: static !important;
-    z-index: auto !important;
-}
-
+/* A separate transparent WebView, using the same shell and card as history.
+   Intrinsic sizing must work before the native 1×1 window is shown. */
+body.compact-preview #root,
 .compact-preview-root {
-    width: auto;
+    display: flex;
+    width: max-content;
     height: auto;
-    background: transparent;
-    display: inline-flex;
-    align-items: flex-start;
-    justify-content: flex-start;
-    align-self: flex-start;
 }
 
-.compact-preview-root .compact-popover-portal.compact-preview-window {
-    position: relative;
-    width: fit-content;
-    height: fit-content;
+.compact-preview-window.app-container {
+    background: var(--bg-content);
+    width: max-content;
     min-width: var(--preview-min-width, 320px);
-    max-width: var(--preview-max-width, 560px);
+    max-width: min(420px, var(--preview-max-width, 560px));
+    height: auto;
     max-height: var(--preview-max-height, 560px);
-    display: inline-flex;
+    padding: 6px;
+}
+
+.compact-preview-window .preview-sheet {
+    display: flex;
     flex-direction: column;
-    pointer-events: auto;
-    box-sizing: border-box;
-    margin: 0 !important;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15) !important;
-    filter: none !important;
-    background: #252526 !important;
-    border: 1px solid rgba(255, 255, 255, 0.1) !important;
-    border-radius: 8px !important;
-    color: #e0e0e0;
-}
-
-body.light-mode .compact-preview-root .compact-popover-portal.compact-preview-window,
-.compact-preview-root .compact-popover-portal.compact-preview-window.light-mode {
-    background: #ffffff !important;
-    border: 1px solid rgba(0, 0, 0, 0.15) !important;
-    color: #333333;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1) !important;
-}
-
-/* Keep compact preview visually single-layer. */
-.compact-preview-root .compact-popover-portal.compact-preview-window .popover-meta,
-.compact-preview-root .compact-popover-portal.compact-preview-window .popover-content,
-.compact-preview-root .compact-popover-portal.compact-preview-window .popover-divider {
-    background: transparent !important;
-    box-shadow: none !important;
-    border-radius: 0 !important;
-}
-
-/* Media cards can shrink below the meta text width (a small image preview
-   hugs its intrinsic size). Keep the meta on ONE line: it clips/ellipsizes at
-   the card width (the window is sized to the image, so the meta never widens
-   the card) instead of stacking vertically or wrapping into several rows. */
-.compact-preview-root .compact-popover-portal.compact-preview-window .popover-meta {
-    overflow: hidden;
-    flex-wrap: nowrap;
-    white-space: nowrap;
-}
-
-.compact-preview-root .compact-popover-portal.compact-preview-window .popover-meta .meta-row {
+    gap: 8px;
     min-width: 0;
-    flex-shrink: 1;
-}
-
-.compact-preview-root .compact-popover-portal.compact-preview-window .popover-meta .meta-row span {
+    min-height: 0;
+    padding: 12px;
     overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
+    color: var(--text-primary);
 }
 
+.compact-preview-window .popover-content {
+    min-width: 0;
+    min-height: 0;
+    max-height: none;
+    overflow: auto;
+    overscroll-behavior: contain;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: normal;
+    user-select: text;
+    color: var(--text-primary);
+    font-family: var(--content-font-family, inherit);
+    font-size: max(14px, var(--clipboard-item-font-size, 13px));
+    line-height: 1.5;
+}
 
-.compact-preview-root .compact-popover-portal.compact-preview-media {
-    /* Media content shrinks to fit the image, but never below a width that
-       keeps the one-line meta (type • app • time) complete — truncating that
-       info is worse than a little empty space beside a very narrow image.
-       The window size is computed in CompactPreviewWindow from the intrinsic
-       image size + this same floor; media box limits live on .popover-content. */
+.compact-preview-window :is(.popover-content, .preview-ocr-body)::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+    background: transparent;
+}
+
+.compact-preview-window :is(.popover-content, .preview-ocr-body)::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--text-secondary) 35%, transparent);
+    border: none;
+    border-radius: var(--radius-pill);
+}
+
+.compact-preview-window :is(.popover-content, .preview-ocr-body)::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+}
+
+.compact-preview-window.compact-preview-sensitive {
+    min-width: 240px;
+}
+
+.compact-preview-masked {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+    user-select: none;
+}
+
+.compact-preview-window.compact-preview-media {
+    width: var(--media-card-width, 344px);
     min-width: 260px;
     max-width: var(--preview-media-max-width, 520px);
 }
 
-.compact-preview-root .compact-popover-portal.compact-preview-media .popover-content {
-    max-width: var(--preview-media-max-width, 520px);
-    max-height: var(--preview-media-max-height, 360px);
-    white-space: normal;
+.compact-preview-media .popover-content {
+    height: var(--media-height, 100px);
+    border-radius: var(--radius-panel);
+    background: color-mix(in srgb, var(--text-primary) 4%, transparent);
     overflow: hidden;
+    white-space: normal;
 }
 
-.compact-preview-root .compact-popover-portal.compact-preview-media img,
-.compact-preview-root .compact-popover-portal.compact-preview-media video {
+.compact-preview-media .popover-content > :is(img, video) {
     display: block;
-    max-width: 100%;
-    max-height: 100%;
     object-fit: contain;
-}
-
-.compact-preview-root .popover-content {
     width: 100%;
-    max-width: 100%;
-    max-height: 460px;
-    overflow: auto;
-    word-break: break-word;
-    overflow-wrap: break-word;
-    white-space: pre-wrap;
+    height: 100%;
 }
 
 /* Rich-text preview cleanup (avoid extra blank lines at top/bottom) */
@@ -154,79 +113,6 @@ body.light-mode .compact-preview-root .compact-popover-portal.compact-preview-wi
     margin: 0 !important;
     padding: 0 !important;
     display: none !important;
-}
-
-/* Sensitive (masked) payloads: the preview window only receives a flag —
-   no plaintext/image data — so hovering a locked item can never leak it. */
-.compact-preview-root .compact-popover-portal.compact-preview-sensitive {
-    min-width: 240px;
-}
-
-.compact-preview-root .compact-preview-masked {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 2px;
-    font-size: 12px;
-    font-style: italic;
-    letter-spacing: 0.2px;
-    color: #b9b9b9;
-    white-space: nowrap;
-}
-
-.compact-preview-root .compact-preview-masked svg {
-    flex-shrink: 0;
-    opacity: 0.8;
-}
-
-.compact-preview-root .compact-popover-portal.compact-preview-window.light-mode .compact-preview-masked {
-    color: #6a6a6a;
-}
-
-.compact-preview-root .compact-popover-portal.compact-preview-window .popover-meta {
-    flex: none;
-    margin-bottom: 10px;
-    height: 22px;
-    font-size: 12px;
-}
-
-.compact-preview-window .popover-meta .meta-row:first-child {
-    flex: none;
-    background: rgba(var(--accent-color-rgb), 0.1);
-    color: var(--accent-color);
-    padding: 4px 7px;
-    border-radius: 5px;
-}
-
-.compact-preview-window .popover-meta .meta-row:first-child span {
-    color: inherit;
-    opacity: 1;
-}
-
-.compact-preview-window .popover-meta .meta-row:last-child {
-    margin-left: auto;
-    flex: none;
-}
-
-.compact-preview-window .popover-meta .meta-dot {
-    display: none;
-}
-
-.compact-preview-root .compact-preview-window:not(.compact-preview-media) .popover-content {
-    font-size: max(14px, var(--clipboard-item-font-size, 14px));
-    overflow-wrap: anywhere;
-    user-select: text;
-}
-
-.compact-preview-root .compact-popover-portal.compact-preview-image {
-    width: var(--image-card-width, 344px);
-}
-
-.compact-preview-root .compact-preview-image .popover-content img {
-    width: 100% !important;
-    height: var(--image-height, 100px) !important;
-    object-fit: contain;
-    background: var(--bg-element);
 }
 
 .preview-ocr {
@@ -279,4 +165,48 @@ body.light-mode .compact-preview-root .compact-popover-portal.compact-preview-wi
 
 .preview-ocr-body > span {
     color: var(--text-secondary);
+}
+
+.compact-preview-window .preview-ocr {
+    margin-top: 0;
+    padding: 8px 0 0;
+    height: min(98px, calc(var(--preview-max-height, 560px) * .28));
+    border: none;
+    border-top: 1px solid var(--line-strong);
+    border-radius: 0;
+    background: transparent;
+    min-width: 0;
+}
+
+.compact-preview-window .preview-ocr-heading {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.compact-preview-window .preview-dimensions {
+    font-size: 10px;
+    color: var(--text-muted);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.compact-preview-window .preview-ocr-heading .btn-icon {
+    flex: none;
+    margin-left: 2px;
+}
+
+/* The checkmark replaces the copy SVG. Keep the pointer on the stable
+   button so an immediate move out of the window still sends mouseleave. */
+.compact-preview-window .preview-ocr-heading .btn-icon svg {
+    pointer-events: none;
+}
+
+.compact-preview-window .preview-ocr-body {
+    margin-top: 4px;
+    min-height: 0;
+    font: inherit;
+    font-size: var(--clipboard-item-font-size, 13px);
+    line-height: 1.45;
 }

@@ -282,7 +282,7 @@ pub async fn get_clipboard_history(
     // 1. Get history from repository
     let mut history = state
         .repo
-        .get_history(limit, offset, content_type.as_deref())?;
+        .get_history_list(limit, offset, content_type.as_deref())?;
     
     // 2. Add session history items (non-persisted) ONLY on the first page
     if offset == 0 {

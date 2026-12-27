@@ -181,12 +181,14 @@ type HtmlContentProps = {
   className?: string;
   style?: React.CSSProperties;
   preview?: boolean;
+  eager?: boolean;
 };
 
-const HtmlContent = ({ htmlContent, fallbackText, className, style, preview }: HtmlContentProps) => {
+const HtmlContent = ({ htmlContent, fallbackText, className, style, preview, eager }: HtmlContentProps) => {
   const contentRef = useRef<HTMLDivElement | null>(null);
   const processedRef = useRef<{ htmlContent: string; preview?: boolean; fallbackText?: string } | null>(null);
-  const [isVisible, setIsVisible] = useState(!!preview);
+  const [intersected, setIntersected] = useState(false);
+  const isVisible = preview || eager || intersected;
   const previewPlaceholderMinHeight = (() => {
     const maxH = style?.maxHeight;
     if (typeof maxH === "number" && Number.isFinite(maxH)) return `${maxH}px`;
@@ -195,13 +197,13 @@ const HtmlContent = ({ htmlContent, fallbackText, className, style, preview }: H
   })();
 
   useEffect(() => {
-    if (preview) return;
+    if (isVisible) return;
     if (!contentRef.current) return;
 
     const observer = new IntersectionObserver(
       ([entry]) => {
         if (entry.isIntersecting) {
-          setIsVisible(true);
+          setIntersected(true);
           observer.disconnect();
         }
       },
@@ -210,7 +212,7 @@ const HtmlContent = ({ htmlContent, fallbackText, className, style, preview }: H
 
     observer.observe(contentRef.current);
     return () => observer.disconnect();
-  }, [preview]);
+  }, [isVisible]);
 
   useLayoutEffect(() => {
     if (!isVisible || !contentRef.current) return;

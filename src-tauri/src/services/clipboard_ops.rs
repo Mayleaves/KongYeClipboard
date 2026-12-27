@@ -550,7 +550,7 @@ async fn copy_content_to_system_clipboard(
                 crate::LAST_APP_SET_HASH.store(1, Ordering::SeqCst);
             }
 
-            if !content.starts_with("data:") && (content.starts_with('/') || content.contains(":\\"))
+            if !content.starts_with("data:") && (content.starts_with('/') || content.starts_with("\\\\") || content.contains(":\\"))
             {
                 // Check if file still exists
                 let first_file = content.lines().next().unwrap_or(content);
@@ -969,6 +969,18 @@ async fn hide_window_after_paste(app_handle: &tauri::AppHandle) {
 }
 
 pub fn send_paste_keystroke(method: &str, content: Option<&str>, content_type: Option<&str>) {
+    send_paste_keystroke_impl(method, content, content_type, None);
+}
+
+pub(super) fn send_queued_game_text(content: &str, valid: &dyn Fn() -> bool) -> bool {
+    send_paste_keystroke_impl("game_mode", Some(content), Some("text"), Some(valid))
+}
+
+fn send_paste_keystroke_impl(
+    method: &str, content: Option<&str>, content_type: Option<&str>,
+    queue_guard: Option<&dyn Fn() -> bool>,
+) -> bool {
+    let mut complete = true;
     crate::info!("[DEBUG] Sending paste keystroke using method: {}", method);
     #[cfg(target_os = "windows")]
     unsafe {
@@ -985,7 +997,9 @@ pub fn send_paste_keystroke(method: &str, content: Option<&str>, content_type: O
             INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_SHIFT, dwFlags: KEYEVENTF_KEYUP, ..Default::default() } } },
             INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_CONTROL, dwFlags: KEYEVENTF_KEYUP, ..Default::default() } } },
         ];
-        SendInput(&release_modifiers, std::mem::size_of::<INPUT>() as i32);
+        if queue_guard.is_none() {
+            SendInput(&release_modifiers, std::mem::size_of::<INPUT>() as i32);
+        }
         
         std::thread::sleep(std::time::Duration::from_millis(50));
 
@@ -1062,6 +1076,19 @@ pub fn send_paste_keystroke(method: &str, content: Option<&str>, content_type: O
         } else if effective_method == "game_mode" {
             if let Some(text) = content {
                 std::thread::sleep(std::time::Duration::from_millis(250));
+                // Game mode types over time. Wait for the user's own key-up
+                // instead of restoring a potentially stale modifier state.
+                if let Some(valid) = queue_guard {
+                    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+                    while [VK_LWIN, VK_RWIN, VK_MENU, VK_SHIFT, VK_CONTROL]
+                        .iter().any(|vk| GetAsyncKeyState(vk.0 as i32) < 0)
+                    {
+                        if !valid() || std::time::Instant::now() >= deadline { return false; }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    if !valid() { return false; }
+                }
                 
                 let target_hwnd = GetForegroundWindow();
                 let target_thread = GetWindowThreadProcessId(target_hwnd, None);
@@ -1108,10 +1135,15 @@ pub fn send_paste_keystroke(method: &str, content: Option<&str>, content_type: O
 
                 let mut idx = 0usize;
                 for c in text.encode_utf16() {
+                    if queue_guard.is_some_and(|valid| !valid()) {
+                        complete = false;
+                        break;
+                    }
                     if idx % check_interval == 0 {
                         let current_hwnd = GetForegroundWindow();
                         if current_hwnd.0 != target_hwnd.0 {
                             crate::info!("[WARN] Game mode paste aborted: foreground window changed");
+                            complete = false;
                             break;
                         }
                     }
@@ -1143,9 +1175,13 @@ pub fn send_paste_keystroke(method: &str, content: Option<&str>, content_type: O
                                 },
                             },
                         };
-                        SendInput(&[enter_down], std::mem::size_of::<INPUT>() as i32);
+                        let down = SendInput(&[enter_down], std::mem::size_of::<INPUT>() as i32);
                         std::thread::sleep(std::time::Duration::from_millis(down_delay_ms));
-                        SendInput(&[enter_up], std::mem::size_of::<INPUT>() as i32);
+                        let up = SendInput(&[enter_up], std::mem::size_of::<INPUT>() as i32);
+                        if queue_guard.is_some() && (down != 1 || up != 1) {
+                            complete = false;
+                            break;
+                        }
                         std::thread::sleep(std::time::Duration::from_millis(up_delay_ms));
                         idx += 1;
                         continue;
@@ -1161,10 +1197,14 @@ pub fn send_paste_keystroke(method: &str, content: Option<&str>, content_type: O
                             },
                         },
                     };
-                    SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+                    let down = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
                     std::thread::sleep(std::time::Duration::from_millis(down_delay_ms));
                     input.Anonymous.ki.dwFlags |= windows::Win32::UI::Input::KeyboardAndMouse::KEYEVENTF_KEYUP;
-                    SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+                    let up = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+                    if queue_guard.is_some() && (down != 1 || up != 1) {
+                        complete = false;
+                        break;
+                    }
                     std::thread::sleep(std::time::Duration::from_millis(up_delay_ms));
                     idx += 1;
                 }
@@ -1277,6 +1317,7 @@ pub fn send_paste_keystroke(method: &str, content: Option<&str>, content_type: O
             .spawn()
             .ok();
     }
+    complete
 }
 
 fn handle_post_paste_actions(

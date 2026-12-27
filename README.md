@@ -1,119 +1,87 @@
 <p align="center">
-  <img src="landing/logo.png" alt="空叶剪切板" width="64" height="64">
+  <img src="landing/logo.png" alt="" width="76" height="76">
 </p>
 
 <h1 align="center">空叶剪切板</h1>
 
 <p align="center">
-  用 <kbd>Win+V</kbd> 打开剪贴板历史，搜索截图里的文字，按复制顺序逐条粘贴。
+  Windows 10 / 11 剪贴板管理器<br>
+  搜索截图里的文字，选中多条图文，按你指定的顺序逐条粘贴。
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/协议-GPLv3+-orange" alt="License"></a>
-  <img src="https://img.shields.io/badge/平台-Windows%2010%20%7C%2011-blue" alt="Platform">
+  <a href="https://github.com/Mayleaves/KongYeClipboard/releases/latest"><strong>下载 Windows 版</strong></a> ·
+  <a href="#快速上手">快速上手</a> ·
+  <a href="#从源码构建">从源码构建</a> ·
+  <a href="https://github.com/Mayleaves/KongYeClipboard/issues">反馈问题</a>
 </p>
+
+## 软件截图
 
 <p align="center">
-  <a href="https://github.com/Mayleaves/KongYeClipboard/releases/latest">下载正式版</a> ·
-  <a href="#-功能特性">功能</a> ·
-  <a href="#-开发">开发</a>
+  <a href="docs/screenshots/history.png"><img src="docs/screenshots/history.png" width="30%" alt="窄窗口下的剪贴板历史，包含搜索框、分类、来源应用和标签"></a>
+  &nbsp;
+  <a href="docs/screenshots/batch.png"><img src="docs/screenshots/batch.png" width="65%" alt="宽窗口的双列列表，三条图文按点选顺序编号，底部可复制、入队或删除"></a>
 </p>
 
----
+窄窗口适合放在文档旁边。切到宽窗口，记录从左到右排成两列。进入多选后，文字换行和图片位置保持不变，右下角的数字表示选中顺序。
 
-## ✨ 功能特性
+> 截图使用示例数据，展示 `main` 分支的界面。已发布版本的功能以 [发行说明](https://github.com/Mayleaves/KongYeClipboard/releases) 为准。
 
-**截图文字搜索**　通过 Windows 本地 OCR 识别图片。悬停可预览，点击识别按钮可选择或复制文字。已有截图在后台逐步建立索引，标为敏感的图片会跳过。
+## 快速上手
 
-**连续复制和粘贴**　点顶部的编号列表按钮，连续按 <kbd>Ctrl+C</kbd> 复制，在目标窗口每按一次 <kbd>Alt+V</kbd> 粘贴一条。待粘贴数量显示在面板中，清空队列会保留历史。
+1. 在[下载页](https://github.com/Mayleaves/KongYeClipboard/releases/latest)选择 Windows x64 安装包 `-setup.exe`，或完整解压免安装版 `.zip`，保留同目录的 DLL，运行 `空叶剪切板.exe`。
+2. 复制一段文字或截图，按 <kbd>Alt+C</kbd> 打开面板。习惯用 <kbd>Win+V</kbd> 的话，可在「设置 → 快捷键」开启「用 Win+V 打开空叶」。
+3. 点击记录即可粘贴，也可以用 <kbd>↑</kbd> 和 <kbd>↓</kbd> 选择，再按 <kbd>Enter</kbd> 粘贴到目标窗口。
 
-**记录操作**　拖出记录即可粘贴到支持拖放的目标。网址可一键打开，JSON 和代码预览会按语法分色，类型栏可横向滚动。
+### 从截图里找文字
 
-**复制时自动整理**　可分别开关网址追踪参数清理和 PDF 段内断行合并。处理成功时会以纯文本写回系统剪贴板。带签名的网址、图片和文件等会受到保护。
+只记得截图里的一句话？在面板里按 <kbd>Ctrl+F</kbd> 或 <kbd>/</kbd>，输入其中几个字。空叶通过 Windows 本地 OCR 识别图片，已有截图会在后台逐步建立索引，带敏感标签的图片会跳过。找到截图后，可以悬停预览，或点识别按钮选取文字。
 
-**全屏快捷键**　可选择在全屏游戏、视频或演示时暂停其他快捷键，保留 <kbd>Win+V</kbd>。
+### 一次选好，逐条粘贴
 
-**轻量模式（仅记录）。** 托盘一键切换：关闭并释放主界面与 WebView，进程以零窗口在后台持续记录剪贴板；需要时随时恢复面板。
+比如要把上图中的展签、清晨照片和日落照片依次放进文档，先点「多选」，按所需顺序点击三张卡片，再点「入队」。回到文档，每按一次 <kbd>Alt+V</kbd> 就粘贴下一条。若快捷键被占用，以面板显示的组合键为准。
 
-**极速搜索。** 按 <kbd>Ctrl+F</kbd> 或 <kbd>/</kbd> 聚焦搜索框。支持按内容、类型、标签筛选。输入即搜，零延迟。
+| 想做什么 | 操作 |
+| --- | --- |
+| 把几段文字合并到一起 | 按顺序多选文字，点「复制」，各段之间自动换行 |
+| 边收集边粘贴 | 打开「连续粘贴」，用 <kbd>Ctrl+C</kbd> 依次复制，按复制顺序入队 |
+| 连选一段记录 | 按住 <kbd>Ctrl</kbd> 点击第一条，再按住 <kbd>Shift</kbd> 点击最后一条 |
+| 快速粘贴最近的记录 | 开启「数字快捷粘贴」，按住 <kbd>Ctrl+Shift</kbd> 再按数字键。1～9 对应前九条未置顶记录，0 对应第十条 |
 
-**智能光标追踪。** 通过 Windows UIAutomation 接口精准获取光标位置，即使在 Chrome、VS Code、Electron 等传统 API 失效的自绘引擎应用中也准确定位。面板始终出现在你需要的地方。
+连续粘贴时，<kbd>Ctrl+V</kbd> 仍然可用。清空队列不会删除历史记录。
 
-**多格式捕获。** 纯文本、富文本 HTML、图片、文件路径、GIF 动图——全部捕获并标注来源应用。图片直接持久化入库，缩略图异步加载，再多图片也流畅不卡；复制文件条目后可直接在记事本、终端等纯文本窗口粘贴为路径列表。
+## 整理与设置
 
-**失效条目管理。** 源文件被移动或删除的图片、文件记录会自动标记「已删除或移动」，不再显示破图；清理历史时可一键「清除全部」或仅清除已失效的记录。
+- **查找和整理**　按内容、类型或标签筛选，置顶常用记录。可将文字或图片贴在桌面上，也可把记录拖到支持拖放的应用中。
+- **预览和粘贴**　网址可以直接打开，代码和 JSON 支持语法高亮。开启「保留文字格式」后，左键粘贴纯文本，右键保留原有格式。
+- **复制时清理**　可分别开启网址追踪参数清理和 PDF 段内断行合并。处理成功后，整理好的纯文本会写回系统剪贴板。
+- **历史与隐私**　历史默认保存在本机。「复制与记录」可设置保留上限，置顶和带标签的记录不计入自动清理范围。「隐私保护」可设置敏感内容遮挡和识别规则。
+- **轻量模式**　在托盘菜单切换到「仅记录」，空叶会释放主界面并继续在后台记录复制的内容。
+- **外观与快捷键**　支持浅色、深色、跟随系统和紧凑模式。可调节字号，也可在全屏时暂停其他快捷键，保留 <kbd>Win+V</kbd>。
+- **设置搜索**　在搜索框输入「去重」等关键词可直接跳转。「本次改动」会列出这次打开设置后修改过的选项。
 
-**本地历史和隐私**　历史默认保存在本机，重启后仍可查看。可在剪贴板设置中修改条数上限或关闭持久化。敏感标签支持遮罩，正式版使用 Windows 数据保护接口保护这类记录。
+<p align="center">
+  <a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" width="680" alt="深色模式的设置页，左侧是搜索和分类，右侧是外观与语言设置及列表预览"></a>
+</p>
 
-**全键盘操作。** 方向键导航，<kbd>回车</kbd> 粘贴，<kbd>Ctrl+Shift+0-9</kbd> 快速粘贴最近 10 条——无需鼠标。
+### 升级与数据目录
 
-**置顶与贴图。** 常用条目一键置顶。可将任意内容独立悬浮，切换应用时始终可见。
+升级前请退出旧版。如果旧版关闭了历史保存，请先置顶需要保留的新记录或为它们添加标签。安装版和免安装版默认共用同一用户数据目录，程序旁已有 `data` 文件夹时优先使用该目录。在「设置 → 数据与重置」可以查看或迁移数据文件夹。
 
-**Fluent Design 主题。** 深色、浅色或跟随系统。Windows 11 Mica 毛玻璃、Win10 亚克力效果。字体大小、紧凑模式、边框均可自定义。
+## 从源码构建
 
-**多语言。** 简体中文 · English · 繁體中文
+项目使用 Tauri 2、Rust、React 19、TypeScript 和 SQLite。请在 Windows 上准备 Node.js 20.19+ 或 22.12+、Rust、Visual Studio C++ 构建工具及 WebView2。
 
-## 🎯 使用方式
-
-1. **复制** — 空叶剪切板在后台记录复制的内容。
-2. **呼出** — 按 <kbd>Win+V</kbd>（或自定义快捷键），面板跟随光标弹出，不抢焦点。
-3. **粘贴** — 方向键导航，输入即搜，<kbd>回车</kbd> 粘贴。
-
-## 📦 安装
-
-从 [正式版下载页](https://github.com/Mayleaves/KongYeClipboard/releases/latest) 选择 Windows 10 / 11 x64 版本。
-
-- **安装版**　运行文件名以 `-setup.exe` 结尾的安装包，按提示安装。
-- **免安装版**　完整解压 ZIP，保留同目录的 DLL，运行 `空叶剪切板.exe`。
-
-升级前请退出旧版。仅保存在旧版内存中的记录需要在退出前置顶或添加标签。两种发行包默认使用同一用户数据目录，程序旁已有 `data` 文件夹时优先使用该目录。首次升级到 1.10.0 会开启历史持久化，之后手动关闭的选择会保留。
-
-## 🛠 开发
-
-```bash
-# 前置：Node.js 20.19+（或 22.12+）、Rust、Tauri CLI
-
+```powershell
 npm ci
-npm run tauri:dev      # 开发模式，热重载 (Vite 端口 1422)
-npm run tauri:build    # 构建安装版和免安装 ZIP
-npm run build:installer # 仅构建 NSIS 安装包
-npm run build:portable # 仅构建免安装 ZIP
-
-# 一键构建产物：
-# artifacts/release/空叶剪切板_<版本>_x64-setup.exe
-# artifacts/release/空叶剪切板_<版本>_x64.zip
-
-# 仅检查
-npx tsc --noEmit       # TypeScript 类型检查
-cargo check            # Rust 检查 (在 src-tauri/ 下)
-npm run test:e2e       # Playwright e2e 测试
+npm run tauri:dev        # 启动桌面应用和 Vite 开发服务器
+npm run build            # 检查 TypeScript 并构建前端
+npm run tauri:build      # 生成安装版和免安装 ZIP
 ```
 
-## 🏗 架构
+构建产物位于 `artifacts/release/`。只需要一种格式时，可运行 `npm run build:installer` 或 `npm run build:portable`。在项目根目录运行 `cargo test --manifest-path src-tauri/Cargo.toml` 可执行 Rust 测试。
 
-| 层 | 技术栈 |
-|-------|-------|
-| 前端 | React 19 + TypeScript + Vite |
-| 状态管理 | Zustand（3 个 Store：history、settings、UI） |
-| 样式 | Tailwind CSS + 自定义 Fluent 主题 |
-| 后端 | Tauri v2（Rust） |
-| 数据库 | SQLite（WAL 模式） |
-| 加密 | Windows DPAPI + AES |
-| 输入 | `WH_KEYBOARD_LL` / `WH_MOUSE_LL` 底层钩子 |
-| 光标定位 | UIAutomation 接口（兼容 Chrome、VSCode、Electron） |
-| 打包 | NSIS 安装包 + 免安装 ZIP |
+## 致谢与许可
 
-**关键架构决策：**
-- **`WS_EX_NOACTIVATE`** 窗口样式——面板弹出不抢焦点
-- **SSOT 单一事实源状态机**（Rust）——彻底消除竞态，不再有修饰键卡死
-- **非阻塞钩子**——回调即发即忘，繁重任务移交异步 Tokio Worker
-
-## 📄 协议
-
-空叶剪切板基于 [上游项目](https://github.com/eq1024/WinPaste) 修改，保留原作者 LongDz 的版权声明，按 [GPL-3.0-or-later](LICENSE) 发布。灵感来源于 [Tiez](https://github.com/jimuzhe/tiez-clipboard)。
-
----
-
-<p align="center">
-  <sub>以 Rust、Tauri 和对细节的关注构建。</sub>
-</p>
+空叶剪切板基于 [eq1024/WinPaste](https://github.com/eq1024/WinPaste) 修改，保留原作者 LongDz 的版权声明，按 [GPL-3.0-or-later](LICENSE) 发布。灵感来源于 [Tiez](https://github.com/jimuzhe/tiez-clipboard)。

@@ -1,5 +1,6 @@
 use tauri::{AppHandle, Manager, Emitter};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use crate::app_state::SettingsState;
 use crate::database::DbState;
 use crate::infrastructure::repository::settings_repo::SettingsRepository;
@@ -17,8 +18,7 @@ use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE,
     GetWindowRect, IsIconic, IsWindowVisible, SetWindowPos, ShowWindow,
-    HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-    SW_RESTORE, SW_SHOWNA,
+    HWND_NOTOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE,
 };
 
 // —— 面板显示自检 / 自愈状态 ——
@@ -27,11 +27,56 @@ use windows::Win32::UI::WindowsAndMessaging::{
 // 完全脱节 —— 窗口在系统看来是可见的,屏幕上却什么都没有(透明窗口、被 DWM
 // 遮蔽、最小化、被挪到屏外、或 WebView 渲染进程已死)。此时每次 Win+V 都只是
 // 在一个"幽灵窗口"上空切换,必须重启应用才能恢复。
-static PANEL_HEALTH_TOKEN: AtomicU64 = AtomicU64::new(0);
-static PANEL_HEALTH_ACK: AtomicU64 = AtomicU64::new(0);
-static PANEL_HEALTH_MISSES: AtomicU32 = AtomicU32::new(0);
-static PANEL_HEALTH_LAST_RELOAD_MS: AtomicU64 = AtomicU64::new(0);
+// 回执、显示和隐藏来自不同线程。只在锁内更新本次检测的状态，不持锁调用窗口 API。
+static PANEL_HEALTH: Mutex<PanelHealth> = Mutex::new(PanelHealth::new());
 static PANEL_RECOVERY_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+struct PanelHealth {
+    token: u64,
+    last_ack: u64,
+    misses: u8,
+    last_reload_ms: u64,
+}
+
+impl PanelHealth {
+    const fn new() -> Self {
+        Self { token: 0, last_ack: 0, misses: 0, last_reload_ms: 0 }
+    }
+
+    fn invalidate(&mut self) -> u64 {
+        self.token += 1;
+        self.token
+    }
+
+    fn acknowledge(&mut self, token: u64) {
+        if token == self.token {
+            self.last_ack = token;
+            self.misses = 0;
+        }
+    }
+
+    fn awaiting_ack(&self, token: u64) -> bool {
+        // 首次启动、旧窗口、已应答的检测都不能触发重载。
+        self.token == token && self.last_ack != 0 && self.last_ack < token
+    }
+
+    fn timeout(&mut self, token: u64, now: u64) -> Option<(u8, bool)> {
+        if !self.awaiting_ack(token) {
+            return None;
+        }
+        self.misses += 1;
+        let misses = self.misses;
+        if misses < 2 {
+            return Some((misses, false));
+        }
+        self.misses = 0;
+        let reload = now.saturating_sub(self.last_reload_ms) >= 60_000;
+        if reload {
+            self.last_reload_ms = now;
+        }
+        Some((misses, reload))
+    }
+}
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -43,39 +88,34 @@ fn now_ms() -> u64 {
 /// 主窗口前端收到 panel-health-ping 后回执;长时间无回执说明渲染进程已死。
 #[tauri::command]
 pub fn panel_health_ack(token: u64) {
-    PANEL_HEALTH_ACK.store(token, Ordering::Relaxed);
+    PANEL_HEALTH.lock().unwrap().acknowledge(token);
 }
 
 fn spawn_panel_health_check(app: AppHandle) {
-    let token = PANEL_HEALTH_TOKEN.fetch_add(1, Ordering::Relaxed) + 1;
+    let token = PANEL_HEALTH.lock().unwrap().invalidate();
     if app.emit("panel-health-ping", token).is_err() {
         return;
     }
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-        if PANEL_HEALTH_ACK.load(Ordering::Relaxed) == token {
-            PANEL_HEALTH_MISSES.store(0, Ordering::Relaxed);
+        if !PANEL_HEALTH.lock().unwrap().awaiting_ack(token) {
             return;
         }
-        // 前端从未回执过(应用刚启动/界面还在加载)时不能当作"渲染进程已死"
-        if PANEL_HEALTH_ACK.load(Ordering::Relaxed) == 0 {
-            return;
-        }
-        let misses = PANEL_HEALTH_MISSES.fetch_add(1, Ordering::Relaxed) + 1;
-        crate::error!(">>> [PANEL] health ping #{} missed ({} consecutive)", token, misses);
-        if misses < 2 {
-            return;
-        }
-        PANEL_HEALTH_MISSES.store(0, Ordering::Relaxed);
-        let now = now_ms();
-        if now.saturating_sub(PANEL_HEALTH_LAST_RELOAD_MS.load(Ordering::Relaxed)) < 60_000 {
-            return;
-        }
-        PANEL_HEALTH_LAST_RELOAD_MS.store(now, Ordering::Relaxed);
-        if let Some(window) = app.get_webview_window("main") {
-            crate::info!(">>> [PANEL] renderer not responding; reloading webview to recover");
-            let _ = window.reload();
-        }
+        // 排队期间可能已经收到回执、隐藏或再次唤起，执行时再核对一次。
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let Some(window) = handle.get_webview_window("main") else { return; };
+            if IS_HIDDEN.load(Ordering::Relaxed) || !window.is_visible().unwrap_or(false) {
+                return;
+            }
+            let result = PANEL_HEALTH.lock().unwrap().timeout(token, now_ms());
+            let Some((misses, reload)) = result else { return; };
+            crate::error!(">>> [PANEL] health ping #{} missed ({} consecutive)", token, misses);
+            if reload {
+                crate::info!(">>> [PANEL] renderer not responding; reloading webview to recover");
+                let _ = window.reload();
+            }
+        });
     });
 }
 
@@ -172,7 +212,19 @@ fn schedule_panel_recovery(app: AppHandle, reason: String) {
     });
 }
 
-/// 恢复顺序:就地矫正(还原/移回屏内/重新置顶) → 仍不可见则重建主窗口。
+#[cfg(windows)]
+fn show_recovered_panel(hwnd: HWND) {
+    if WINDOW_PINNED.load(Ordering::Relaxed) {
+        unsafe {
+            let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        WindowExt::show_window_no_activate(hwnd);
+    } else {
+        WindowExt::show_window_no_activate_normal(hwnd);
+    }
+}
+
+/// 恢复顺序:就地矫正(还原/移回屏内/恢复用户置顶状态) → 仍不可见则重建主窗口。
 /// 重建等价于"用户手动重启应用后"的状态,是最后兜底。
 #[cfg(windows)]
 fn recover_panel(app: &AppHandle, reason: &str) {
@@ -195,10 +247,8 @@ fn recover_panel(app: &AppHandle, reason: &str) {
                     let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
                 }
             }
-            let _ = ShowWindow(hwnd, SW_SHOWNA);
-            let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
+        show_recovered_panel(hwnd);
     }
 
     std::thread::sleep(std::time::Duration::from_millis(150));
@@ -233,11 +283,7 @@ fn recover_panel(app: &AppHandle, reason: &str) {
     IS_MAIN_WINDOW_FOCUSED.store(false, Ordering::Relaxed);
     let _ = rebuilt.show();
     if let Ok(hwnd_raw) = rebuilt.hwnd() {
-        let hwnd = HWND(hwnd_raw.0 as _);
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOWNA);
-            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        }
+        show_recovered_panel(HWND(hwnd_raw.0 as _));
     }
     let _ = app.emit("window-shown", ());
     crate::info!(">>> [PANEL] main window rebuilt for recovery");
@@ -393,6 +439,7 @@ fn destroy_transient_windows(app: &AppHandle) {
 /// Only called on lightweight-mode entry paths (tray toggle / command / startup),
 /// so transient panel webviews (compact-preview) are torn down here as well.
 pub fn destroy_main_window(app: &AppHandle) {
+    PANEL_HEALTH.lock().unwrap().invalidate();
     if let Some(window) = app.get_webview_window("main") {
         #[cfg(target_os = "windows")]
         WindowExt::release_win_keys();
@@ -410,6 +457,8 @@ pub fn destroy_main_window(app: &AppHandle) {
 /// 与 placeAndShow 的异步尾部(show/setSize/置顶)存在竞态,偶尔会让预览
 /// 残留在桌面上(#54)。后端在隐藏主面板时同步隐藏一次预览,双保险。
 pub fn hide_compact_preview(app: &AppHandle) {
+    // 主面板的粘贴、关闭和常规隐藏路径都在此处统一收起预览。
+    PANEL_HEALTH.lock().unwrap().invalidate();
     if let Some(preview) = app.get_webview_window(COMPACT_PREVIEW_LABEL) {
         let _ = preview.hide();
     }
@@ -995,7 +1044,37 @@ pub fn is_main_window_focused() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{remap_fixed_window_position, MonitorBounds};
+    use super::{remap_fixed_window_position, MonitorBounds, PanelHealth};
+
+    #[test]
+    fn rapid_reopen_ignores_old_health_checks_and_late_acks() {
+        let mut health = PanelHealth::new();
+        let first = health.invalidate();
+        health.acknowledge(first);
+        let second = health.invalidate();
+        let third = health.invalidate();
+        health.acknowledge(third);
+        health.acknowledge(second);
+        for token in [first, second, third] {
+            assert_eq!(health.timeout(token, 90_000), None);
+        }
+        assert_eq!(health.misses, 0);
+        let hidden = health.invalidate();
+        health.invalidate();
+        assert_eq!(health.timeout(hidden, 92_000), None);
+    }
+
+    #[test]
+    fn genuine_unanswered_checks_still_trigger_rate_limited_recovery() {
+        let mut health = PanelHealth::new();
+        let first = health.invalidate();
+        assert_eq!(health.timeout(first, 80_000), None);
+        health.acknowledge(first);
+        for (misses, reload) in [(1, false), (2, true), (1, false), (2, false)] {
+            let token = health.invalidate();
+            assert_eq!(health.timeout(token, 90_000), Some((misses, reload)));
+        }
+    }
 
     // The remap is proportional, not corner-anchored: a window sitting 10px off
     // the bottom-right keeps a scaled 10px-ish margin on the new monitor rather

@@ -15,7 +15,6 @@ interface UseSettingsPanelPropsOptions {
   updateSearchHotkey: (key: string) => void;
   saveAppSetting: (key: string, val: string) => void;
   handleResetSettings: () => void;
-  toggleGroup: (group: string) => void;
   state: any;
 }
 
@@ -30,13 +29,11 @@ export const useSettingsPanelProps = ({
   updateSearchHotkey,
   saveAppSetting,
   handleResetSettings,
-  toggleGroup,
   state
 }: UseSettingsPanelPropsOptions): SettingsPanelProps => {
   return {
     t,
     language,
-    collapsedGroups: state.collapsedGroups,
     autoStart: state.autoStart,
     setAutoStart: state.setAutoStart,
     autoStartAdmin: state.autoStartAdmin,
@@ -141,7 +138,6 @@ export const useSettingsPanelProps = ({
     isRecording: state.isRecording,
     setIsRecording: state.setIsRecording,
     hotkeyParts,
-    toggleGroup,
     saveAppSetting,
     updateSequentialHotkey,
     updateRichPasteHotkey,

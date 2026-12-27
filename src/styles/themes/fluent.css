@@ -78,24 +78,33 @@
     /* Mica Alt 效果通过窗口底层实现，前端容器保持极高透明度 */
 }
 
-.theme-fluent .history-item {
+.theme-fluent .history-item,
+.theme-fluent .preview-sheet {
     border-radius: 6px;
     border: var(--card-border);
     background: var(--bg-element);
-    margin-bottom: 4px;
-    transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
     box-shadow: var(--shadow-xs);
 }
 
-.theme-fluent.light-mode .history-item {
+.theme-fluent .history-item {
+    margin-bottom: 4px;
+    transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.theme-fluent.light-mode .history-item,
+.theme-fluent.light-mode .preview-sheet {
     background: rgba(255, 255, 255, 0.7);
     border: 1px solid rgba(0, 0, 0, 0.05);
 }
 
-.theme-fluent .history-item:hover {
+.theme-fluent .history-item:hover,
+.theme-fluent .compact-preview-window .preview-sheet {
     background: var(--card-hover-bg);
-    transform: translateY(-1px);
     box-shadow: var(--shadow-sm);
+}
+
+.theme-fluent .history-item:hover {
+    transform: translateY(-1px);
 }
 
 .theme-fluent .history-item.selected {

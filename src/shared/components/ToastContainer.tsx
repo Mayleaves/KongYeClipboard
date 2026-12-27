@@ -1,4 +1,5 @@
 import { AnimatePresence, motion } from "framer-motion";
+import { Info } from "lucide-react";
 import type { ToastItem } from "../types";
 
 interface ToastContainerProps {
@@ -6,17 +7,19 @@ interface ToastContainerProps {
 }
 
 const ToastContainer = ({ toasts }: ToastContainerProps) => (
-  <div className="toast-container">
+  <div className="toast-container" role="status">
     <AnimatePresence>
       {toasts.map((toast) => (
         <motion.div
-          key={toast.id}
-          initial={{ opacity: 0, y: 20, scale: 0.9 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.2 } }}
+          key={toast.msg}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 4 }}
+          transition={{ duration: 0.15 }}
           className="toast-item"
         >
-          {toast.msg}
+          <Info size={15} aria-hidden="true" />
+          <span>{toast.msg}</span>
         </motion.div>
       ))}
     </AnimatePresence>

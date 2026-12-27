@@ -1,7 +1,7 @@
 use tauri::{AppHandle, Emitter, Manager};
 use std::sync::atomic::Ordering;
 #[cfg(target_os = "windows")]
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT,
@@ -30,10 +30,6 @@ pub const MODBIT_WIN: i32 = 1 << 0;
 pub const MODBIT_SHIFT: i32 = 1 << 1;
 pub const MODBIT_CTRL: i32 = 1 << 2;
 pub const MODBIT_ALT: i32 = 1 << 3;
-// Injected modifier-up events from a paste must not hide a physical Alt
-// release while the user is holding Alt and tapping V.
-pub(crate) static PHYSICAL_ALT: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 
 #[inline]
 fn modifier_bit(vk: u32) -> Option<i32> {
@@ -53,15 +49,31 @@ fn live_key_down(vk: i32) -> bool {
     unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 }
 }
 
-/// 用系统状态整体重建修饰键掩码(钩子安装/重装、Win 按下时矫正用)。
 #[cfg(target_os = "windows")]
-pub fn sync_modifier_state_from_os() {
+fn live_modifiers() -> i32 {
     let mut state = 0i32;
     if live_key_down(0x5B) || live_key_down(0x5C) { state |= MODBIT_WIN; }
     if live_key_down(0x10) || live_key_down(0xA0) || live_key_down(0xA1) { state |= MODBIT_SHIFT; }
     if live_key_down(0x11) || live_key_down(0xA2) || live_key_down(0xA3) { state |= MODBIT_CTRL; }
     if live_key_down(0x12) || live_key_down(0xA4) || live_key_down(0xA5) { state |= MODBIT_ALT; }
-    MODIFIER_STATE.store(state, Ordering::Relaxed);
+    state
+}
+
+#[cfg(target_os = "windows")]
+pub fn sync_modifier_state_from_os() {
+    MODIFIER_STATE.store(live_modifiers(), Ordering::Relaxed);
+}
+
+// 低级钩子执行时系统还没应用本次 Win 按下。仅在新一轮组合键开始时
+// 校正漏掉的 V 松开事件。已被吞掉的 V 按下可能不体现在系统键态中，
+// 因此 Win 自动重复或左右 Win 同时按下时必须保留原有的 V 按下状态。
+fn state_on_win_down(live_mods: i32, live_v: bool, was_v_down: bool) -> (i32, bool) {
+    let v_down = if live_mods & MODBIT_WIN == 0 { live_v } else { was_v_down };
+    (live_mods | MODBIT_WIN, v_down)
+}
+
+fn exact_win_v(event_mods: i32, live_mods: i32) -> bool {
+    (event_mods | live_mods) == MODBIT_WIN
 }
 
 #[tauri::command]
@@ -125,6 +137,22 @@ pub fn set_recording_mode(app_handle: AppHandle, enabled: bool) -> Result<(), St
     }
     
     Ok(())
+}
+
+fn visible_window(app: &AppHandle, label: &str) -> Option<HWND> {
+    let hwnd = HWND(app.get_webview_window(label)?.hwnd().ok()?.0);
+    WindowExt::is_window_visible(hwnd).then_some(hwnd)
+}
+
+fn contains_point(rect: &RECT, pt: POINT) -> bool {
+    pt.x >= rect.left && pt.x < rect.right && pt.y >= rect.top && pt.y < rect.bottom
+}
+
+fn hit_window(pt: POINT, hwnd: HWND) -> bool {
+    // A different app may cover part of the unpinned panel. WebView2 child
+    // windows, on the other hand, belong to the panel and must stay usable.
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
+    unsafe { GetAncestor(WindowFromPoint(pt), GA_ROOT) == hwnd }
 }
 
 pub fn start_input_worker(app_handle: AppHandle, mut rx: tokio::sync::mpsc::UnboundedReceiver<InputEvent>) {
@@ -311,8 +339,9 @@ pub fn start_input_worker(app_handle: AppHandle, mut rx: tokio::sync::mpsc::Unbo
                                 }
 
                                 if action == "escape" {
+                                    // The panel handles Escape in order (dialog, selection, window).
+                                    // Toggling here too would bypass that order and race hide_window_cmd.
                                     let _ = app_handle.emit("navigation-action", "escape");
-                                    toggle_window(&app_handle);
                                 } else if action == "enter" && IS_SEARCH_FOCUSED.load(Ordering::Relaxed) {
                                     // 搜索框聚焦时 Enter 交给 WebView2/IME，不发导航事件
                                     crate::info!("[HOOK] enter -> webview (search focused)");
@@ -383,38 +412,19 @@ pub fn start_input_worker(app_handle: AppHandle, mut rx: tokio::sync::mpsc::Unbo
                     if msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN {
                         IS_MOUSE_BUTTON_DOWN.store(true, Ordering::SeqCst);
                         
-                        // Click Elsewhere to Hide Logic
-                        if let Some(window) = app_handle.get_webview_window("main") {
-                            if !IGNORE_BLUR.load(Ordering::Relaxed) {
-                                if let Ok(hwnd_raw) = window.hwnd() {
-                                    let main_hwnd = HWND(hwnd_raw.0);
-                                    if WindowExt::is_window_visible(main_hwnd) {
-                                        if let Some(rect) = WindowExt::get_window_rect(main_hwnd) {
-                                            let margin = 5;
-                                            let is_outside = pt.x < rect.left - margin || pt.x > rect.right + margin ||
-                                                            pt.y < rect.top - margin || pt.y > rect.bottom + margin;
-
-                                            if is_outside {
-                                                // The preview is a separate, non-activating window.
-                                                let in_preview = app_handle.get_webview_window("compact-preview")
-                                                    .and_then(|preview| preview.hwnd().ok())
-                                                    .filter(|h| WindowExt::is_window_visible(HWND(h.0)))
-                                                    .and_then(|h| WindowExt::get_window_rect(HWND(h.0)))
-                                                    .is_some_and(|r| pt.x >= r.left && pt.x < r.right
-                                                        && pt.y >= r.top && pt.y < r.bottom);
-                                                if in_preview { continue; }
-                                                NAVIGATION_MODE_ACTIVE.store(false, Ordering::SeqCst);
-                                                if WINDOW_PINNED.load(Ordering::Relaxed) {
-                                                    // In pinned mode, don't hide, but we can release focus
-                                                    // However, DON'T set focusable(false) as it prevents clicking back to focus
-                                                } else {
-                                                    hide_window_no_restore(&app_handle);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        // An actual outside click is independent of temporary focus
+                        // changes while activating search or positioning the preview.
+                        if IS_HIDDEN.load(Ordering::Relaxed) { continue; }
+                        let Some(main) = visible_window(&app_handle, "main") else { continue; };
+                        let Some(rect) = WindowExt::get_window_rect(main) else { continue; };
+                        if contains_point(&rect, pt) && hit_window(pt, main) { continue; }
+                        if visible_window(&app_handle, "compact-preview")
+                            .is_some_and(|preview| hit_window(pt, preview)) {
+                            continue;
+                        }
+                        NAVIGATION_MODE_ACTIVE.store(false, Ordering::SeqCst);
+                        if !WINDOW_PINNED.load(Ordering::Relaxed) {
+                            hide_window_no_restore(&app_handle);
                         }
                     } else if msg == WM_LBUTTONUP || msg == WM_RBUTTONUP {
                         IS_MOUSE_BUTTON_DOWN.store(false, Ordering::SeqCst);
@@ -454,9 +464,6 @@ pub unsafe extern "system" fn keyboard_proc(n_code: i32, w_param: WPARAM, l_para
         }
 
         let vk = kbd_struct.vkCode;
-        if matches!(vk, 0x12 | 0xA4 | 0xA5) && kbd_struct.flags.0 & 0x10 == 0 {
-            PHYSICAL_ALT.store(is_down, Ordering::Relaxed);
-        }
 
         // Let Windows cancel a native drag before the navigation worker handles Esc.
         if vk == 0x1B && crate::services::clipboard_drag::is_dragging() {
@@ -466,15 +473,14 @@ pub unsafe extern "system" fn keyboard_proc(n_code: i32, w_param: WPARAM, l_para
         // 用事件流维护修饰键状态,而不是在判定处查实时键态:
         // 钩子回调可能因为排队而延迟,届时 GetAsyncKeyState 已经反映不出按键发生时刻的状态。
         if let Some(bit) = modifier_bit(vk) {
-            if is_down {
+            if is_down && bit == MODBIT_WIN {
+                let (mods, v_down) = state_on_win_down(
+                    live_modifiers(), live_key_down(0x56), V_KEY_DOWN.load(Ordering::SeqCst),
+                );
+                MODIFIER_STATE.store(mods, Ordering::Relaxed);
+                V_KEY_DOWN.store(v_down, Ordering::SeqCst);
+            } else if is_down {
                 MODIFIER_STATE.fetch_or(bit, Ordering::Relaxed);
-                if bit == MODBIT_WIN {
-                    // Win 按下通常紧邻 Win+V:顺便用系统状态矫正其它修饰键,
-                    // 避免漏掉某个 up 事件后状态永久卡死。
-                    // 当前事件尚未反映到 GetAsyncKeyState,需要手工补回 Win 位。
-                    sync_modifier_state_from_os();
-                    MODIFIER_STATE.fetch_or(MODBIT_WIN, Ordering::Relaxed);
-                }
             } else {
                 MODIFIER_STATE.fetch_and(!bit, Ordering::Relaxed);
             }
@@ -495,28 +501,17 @@ pub unsafe extern "system" fn keyboard_proc(n_code: i32, w_param: WPARAM, l_para
 
         // Intercept Win+V if configured as the main hotkey to avoid OS register/hook fights and high CPU.
         // 判定与触发都在这里完成(按键发生的那一刻),worker 只负责执行。
-        let is_win_v_configured = {
-            let current = HOTKEY_STRING.lock().unwrap();
-            is_win_v_hotkey(&current)
-        };
-
-        if is_win_v_configured && vk == 0x56 {
-            let mods = MODIFIER_STATE.load(Ordering::Relaxed);
-            let win_down = (mods & MODBIT_WIN) != 0 || live_key_down(0x5B) || live_key_down(0x5C);
-            // 仅识别精确的 Win+V,排除 Ctrl/Alt/Shift 同时按下(Alt+Win+V 等不吞)
-            let other_down = (mods & (MODBIT_CTRL | MODBIT_ALT | MODBIT_SHIFT)) != 0
-                || live_key_down(0x10) || live_key_down(0xA0) || live_key_down(0xA1)
-                || live_key_down(0x11) || live_key_down(0xA2) || live_key_down(0xA3)
-                || live_key_down(0x12) || live_key_down(0xA4) || live_key_down(0xA5);
-            if win_down && !other_down {
-                if is_down && !was_v_down {
-                    if let Some(sender) = INPUT_SENDER.get() {
-                        let _ = sender.send(InputEvent::ToggleWindow { source: "Win+V" });
-                    }
+        if vk == 0x56
+            && exact_win_v(MODIFIER_STATE.load(Ordering::Relaxed), live_modifiers())
+            && is_win_v_hotkey(&HOTKEY_STRING.lock().unwrap())
+        {
+            if is_down && !was_v_down {
+                if let Some(sender) = INPUT_SENDER.get() {
+                    let _ = sender.send(InputEvent::ToggleWindow { source: "Win+V" });
                 }
-                // down/up 与键盘自动重复全部吞掉,避免系统 Win+V(剪贴板历史)抢响应
-                return LRESULT(1);
             }
+            // down/up 与键盘自动重复全部吞掉,避免系统 Win+V(剪贴板历史)抢响应
+            return LRESULT(1);
         }
 
         // Special case: block navigation keys if window is active to prevent system from handling them
@@ -583,14 +578,24 @@ pub unsafe extern "system" fn keyboard_proc(n_code: i32, w_param: WPARAM, l_para
     CallNextHookEx(None, n_code, w_param, l_param)
 }
 
+#[cfg(target_os = "windows")]
+fn worker_uses_mouse_message(msg: u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    };
+    matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN)
+}
+
 // Low-level Mouse Hook Procedure
 #[cfg(target_os = "windows")]
 pub unsafe extern "system" fn mouse_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
     if n_code >= 0 {
         let msg = w_param.0 as u32;
-        let mouse_struct = *(l_param.0 as *const MSLLHOOKSTRUCT);
         // 鼠标移动也会持续刷新,作为钩子存活的最强信号
         HOOK_LAST_EVENT_TICK.store(GetTickCount(), Ordering::Relaxed);
+        if !worker_uses_mouse_message(msg) {
+            return CallNextHookEx(None, n_code, w_param, l_param);
+        }
 
         // Skip both the worker event and the hook's suppression of middle click.
         if msg == WM_MBUTTONDOWN && !IS_RECORDING.load(Ordering::SeqCst)
@@ -600,6 +605,7 @@ pub unsafe extern "system" fn mouse_proc(n_code: i32, w_param: WPARAM, l_param: 
         }
 
         if let Some(sender) = INPUT_SENDER.get() {
+            let mouse_struct = *(l_param.0 as *const MSLLHOOKSTRUCT);
             let _ = sender.send(InputEvent::Mouse {
                 msg,
                 pt: mouse_struct.pt,
@@ -706,4 +712,58 @@ pub fn is_win_v_hotkey(hotkey: &str) -> bool {
     }
 
     has_win && has_v
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+        WM_RBUTTONDOWN, WM_RBUTTONUP,
+    };
+
+    #[test]
+    fn click_just_outside_the_panel_is_not_inside() {
+        let rect = RECT { left: -650, top: 10, right: -50, bottom: 500 };
+        for (x, y) in [(-650, 10), (-51, 499)] {
+            assert!(contains_point(&rect, POINT { x, y }));
+        }
+        for (x, y) in [(-651, 40), (-50, 40), (-400, 9), (-400, 500)] {
+            assert!(!contains_point(&rect, POINT { x, y }));
+        }
+    }
+
+    #[test]
+    fn fresh_win_press_recovers_from_lost_v_release() {
+        let (mods, v_down) = state_on_win_down(0, false, true);
+        assert!(!v_down);
+        assert!(exact_win_v(mods, 0));
+    }
+
+    #[test]
+    fn held_v_is_not_rearmed_by_win_repeat_or_a_second_win_key() {
+        assert_eq!(state_on_win_down(MODBIT_WIN, false, true), (MODBIT_WIN, true));
+        assert_eq!(state_on_win_down(0, true, true), (MODBIT_WIN, true));
+    }
+
+    #[test]
+    fn only_unmodified_win_v_is_intercepted() {
+        assert!(!exact_win_v(0, 0));
+        assert!(exact_win_v(0, MODBIT_WIN));
+        for extra in [MODBIT_CTRL, MODBIT_SHIFT, MODBIT_ALT] {
+            let (mods, _) = state_on_win_down(extra, false, false);
+            assert!(!exact_win_v(mods, MODBIT_WIN));
+            assert!(!exact_win_v(MODBIT_WIN, extra));
+        }
+    }
+
+    #[test]
+    fn only_consumed_mouse_events_reach_the_input_worker() {
+        for msg in [WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MBUTTONDOWN] {
+            assert!(worker_uses_mouse_message(msg));
+        }
+        for msg in [WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MBUTTONUP] {
+            assert!(!worker_uses_mouse_message(msg));
+        }
+    }
 }

@@ -18,6 +18,8 @@ pub struct SettingsState {
     pub privacy_protection_kinds: Mutex<Vec<String>>,
     pub privacy_protection_custom_rules: Mutex<Vec<String>>,
     pub sequential_mode: AtomicBool,
+    // Keep the user's choice even when Windows requires a temporary binding.
+    pub preferred_sequential_hotkey: Mutex<String>,
     pub sequential_paste_hotkey: Mutex<String>,
     pub rich_paste_hotkey: Mutex<String>,
     pub search_hotkey: Mutex<String>,
@@ -43,6 +45,7 @@ pub struct PasteQueueState {
     pub items: VecDeque<i64>,
     // One foreground window per requested step, including the in-flight step.
     pub targets: VecDeque<usize>,
+    pub last_press: Option<std::time::Instant>,
     pub generation: u64,
     pub running: bool,
 }

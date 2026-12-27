@@ -1,0 +1,120 @@
+.setting-item .clipboard-history-limit,
+.setting-item .clipboard-privacy-rules {
+    box-sizing: border-box;
+    max-width: 100%;
+    min-width: 0;
+    padding: 6px 8px;
+    border: var(--input-border);
+    border-radius: var(--input-radius);
+    background: var(--bg-input);
+    color: var(--text-primary);
+    font: 12px/1.45 var(--font-main);
+}
+
+.setting-item .clipboard-history-limit {
+    flex: none;
+    width: 78px;
+    font-variant-numeric: tabular-nums;
+}
+
+.setting-item .clipboard-privacy-rules {
+    width: 100%;
+    resize: vertical;
+    font-family: var(--font-mono);
+}
+
+.setting-item .clipboard-shortcut {
+    display: flex;
+    cursor: pointer;
+    align-self: flex-start;
+    flex-wrap: wrap;
+    align-items: center;
+    max-width: 100%;
+    min-width: 0;
+    gap: 5px 18px;
+    padding: 2px 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: 500 12px/1.35 var(--font-main);
+    border-radius: 6px;
+}
+
+.clipboard-shortcut kbd, .clipboard-shortcut .shortcut-status {
+    position: relative;
+    min-width: 28px;
+    padding: 5px 9px;
+    border: 1px solid color-mix(in srgb, currentColor 21%, transparent);
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+    font: inherit;
+    overflow-wrap: anywhere;
+}
+.clipboard-shortcut kbd + kbd::before {
+    content: "+";
+    position: absolute;
+    inset: 50% auto auto -10px;
+    transform: translate(-50%, -50%);
+    color: var(--text-secondary);
+    font-weight: 400;
+}
+.clipboard-shortcut:hover:not(:disabled) kbd {
+    border-color: var(--text-muted);
+    background: var(--line-strong);
+}
+.clipboard-shortcut.recording .shortcut-status {
+    color: var(--accent-color);
+    background: rgba(var(--accent-color-rgb), .08);
+    border-color: currentColor;
+}
+
+.setting-item .clipboard-shortcut:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+.setting-item .clipboard-shortcut:focus-visible,
+.setting-item .clipboard-history-limit:focus-visible,
+.setting-item .clipboard-privacy-rules:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 1px;
+}
+
+.clipboard-recording-help {
+    color: var(--text-secondary);
+    font-size: var(--font-size-xs);
+    line-height: 1.5;
+}
+
+.clipboard-privacy-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.clipboard-privacy-header > button {
+    flex: none;
+}
+
+.clipboard-privacy-kinds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+}
+
+.clipboard-privacy-kinds label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 0;
+    color: var(--text-primary);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.clipboard-privacy-kinds input {
+    margin: 0;
+    accent-color: var(--accent-color);
+}

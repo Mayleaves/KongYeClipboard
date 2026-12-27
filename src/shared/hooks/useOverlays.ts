@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { ConfirmDialogState, ConfirmOption, ToastItem } from "../types";
 
 const emptyConfirm: ConfirmDialogState = {
@@ -12,11 +12,13 @@ const emptyConfirm: ConfirmDialogState = {
 
 export const useOverlays = () => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const nextToastId = useRef(0);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState>(emptyConfirm);
 
   const pushToast = useCallback((msg: string, duration = 3000) => {
-    const id = Date.now();
-    setToasts((prev) => [...prev, { id, msg }]);
+    // A repeat extends the visible message. Older timeouts only remove their own id.
+    const id = ++nextToastId.current;
+    setToasts((prev) => [...prev.filter((toast) => toast.msg !== msg), { id, msg }]);
     if (duration > 0) {
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));

@@ -54,7 +54,7 @@ export const useAppActions = ({
   const handleResetSettings = () => {
     openConfirm({
       title: t('reset_settings'),
-      message: '',
+      message: t('reset_confirm'),
       onConfirm: async () => {
         try {
           await invoke("reset_settings");

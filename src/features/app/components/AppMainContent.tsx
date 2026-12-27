@@ -1,4 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useWideLayout } from "../../../shared/hooks/useWideLayout";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useBatchStore } from "../../../shared/store/batchStore";
 import type { RefObject, ReactNode } from "react";
 import { motion, Reorder, useDragControls, AnimatePresence } from "framer-motion";
 import type { DragControls } from "framer-motion";
@@ -29,6 +31,9 @@ type RenderItem = (
 
 interface AppMainContentProps {
   t: (key: string) => string;
+  historyPending: boolean;
+  historyFailed: boolean;
+  retryHistory: () => void;
   settingsPanelProps: SettingsPanelProps;
   filteredHistory: ClipboardEntry[];
   pinnedItems: ClipboardEntry[];
@@ -58,16 +63,40 @@ const SortableItem = ({
   renderItem: RenderItem;
   isFirst?: boolean;
   onDragStart?: () => void;
-  onDragEnd?: () => void;
+  onDragEnd: (from?: number, to?: number) => void;
 }) => {
   const controls = useDragControls();
+  const wide = useWideLayout();
+  const cell = useRef<HTMLLIElement>(null);
+  // Reorder.Group only supports one axis. Resolve a grid drop against
+  // stationary cells so adjacent columns can exchange positions too.
+  if (wide) return (
+    <li ref={cell} style={{ paddingTop: index < 2 ? 4 : 0, paddingBottom: 4 }}>
+      <motion.div
+        drag dragControls={controls} dragListener={false} dragSnapToOrigin dragMomentum={false}
+        style={{ position: "relative", height: "100%" }}
+        whileDrag={{ zIndex: 2 }}
+        onDragStart={onDragStart}
+        onDragEnd={(_, { point }) => {
+          const cells = Array.from(cell.current?.parentElement?.children ?? []);
+          const target = cells.findIndex(el => {
+            const r = el.getBoundingClientRect();
+            return point.x >= r.left && point.x <= r.right && point.y >= r.top && point.y <= r.bottom;
+          });
+          onDragEnd(index, target);
+        }}
+      >
+        {renderItem(item, index, controls, true)}
+      </motion.div>
+    </li>
+  );
   return (
     <Reorder.Item
       value={item.id}
       dragListener={false}
       dragControls={controls}
       onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
+      onDragEnd={() => onDragEnd()}
       className={isFirst ? "first-virtual-item" : undefined}
       style={{
         listStyle: "none",
@@ -84,6 +113,9 @@ const SortableItem = ({
 
 const AppMainContent = ({
   t,
+  historyPending,
+  historyFailed,
+  retryHistory,
   settingsPanelProps,
   filteredHistory,
   pinnedItems,
@@ -114,6 +146,7 @@ const AppMainContent = ({
 
   const {
     search,
+    typeFilter,
     hasMore,
     isLoadingMore
   } = useHistoryStore();
@@ -172,6 +205,16 @@ const AppMainContent = ({
     [orderedPinnedItems]
   );
 
+  useLayoutEffect(() => {
+    const batch = useBatchStore.getState();
+    if (batch.active) batch.exit();
+  }, [showSettings, showTagManager, search, typeFilter]);
+
+  useLayoutEffect(() => {
+    const pins = pinnedCollapsed && !isPinnedExpanded ? [] : orderedPinnedIds;
+    useBatchStore.getState().setVisible([...pins, ...unpinnedItems.map(item => item.id)]);
+  }, [pinnedCollapsed, isPinnedExpanded, orderedPinnedIds, unpinnedItems]);
+
   const handlePinnedIdsReorder = useCallback((nextIds: number[]) => {
     setPinnedOrderIds(nextIds);
     pinnedOrderRef.current = nextIds;
@@ -181,7 +224,13 @@ const AppMainContent = ({
     setIsDraggingPinned(true);
   }, []);
 
-  const handlePinnedDragEnd = useCallback(() => {
+  const handlePinnedDragEnd = useCallback((from?: number, to?: number) => {
+    if (from !== undefined && to !== undefined && to >= 0 && from !== to
+        && from < pinnedOrderRef.current.length && to < pinnedOrderRef.current.length) {
+      const ids = [...pinnedOrderRef.current];
+      ids.splice(to, 0, ...ids.splice(from, 1));
+      handlePinnedIdsReorder(ids);
+    }
     setIsDraggingPinned(false);
     const finalIds = pinnedOrderRef.current;
     const currentIds = pinnedItems.map((item) => item.id);
@@ -192,7 +241,7 @@ const AppMainContent = ({
       return;
     }
     handlePinnedReorder(finalIds);
-  }, [handlePinnedReorder, pinnedItems]);
+  }, [handlePinnedReorder, pinnedItems, handlePinnedIdsReorder]);
 
   const transitionConfig = {
     initial: { opacity: 0, scale: 0.98 },
@@ -249,7 +298,14 @@ const AppMainContent = ({
           className="empty-state"
         >
           <Clipboard size={40} opacity={0.2} style={{ marginBottom: "12px" }} />
-          {search ? (
+          {historyFailed ? (
+            <>
+              <p role="alert">{t("history_load_failed")}</p>
+              <button className="btn-secondary" onClick={retryHistory}>{t("retry")}</button>
+            </>
+          ) : historyPending ? (
+            <p role="status">{t("loading")}</p>
+          ) : search.trim() || typeFilter ? (
             <p>{t("no_records")}</p>
           ) : (
             <>
@@ -274,6 +330,7 @@ const AppMainContent = ({
           className="history-list-container"
         >
           <VirtualClipboardList
+            key={typeFilter ?? "all"}
             ref={virtualListRef}
             items={unpinnedItems}
             compactMode={compactMode}

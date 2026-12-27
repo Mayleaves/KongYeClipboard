@@ -1,0 +1,65 @@
+/* These reading surfaces must be stable while Windows initializes or dims its backdrop. */
+.dark-mode .app-container:has(> :is(.preferences-header, .tag-header, .batch-header)) {
+  --bg-panel: #2b2b2b;
+  --text-muted: rgba(255, 255, 255, .69);
+}
+
+.tag-header, .history-header {
+  padding: 8px 0;
+  box-shadow: none;
+  border-bottom: 1px solid var(--line-strong);
+}
+.tag-header { background: var(--bg-panel); }
+.tag-header + .main-content { padding: 0; background: var(--bg-panel); }
+:is(.tag-header, .history-header) .header-top { padding: 0 9px; gap: 4px; }
+:is(.tag-header, .history-header) .header-leading { gap: 3px; }
+:is(.tag-header, .history-header) .header-title { font-size: 15px; font-weight: 600; }
+:is(.tag-header, .history-header) .header-actions { gap: 2px; }
+:is(.tag-header, .history-header) .header-top .btn-icon {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--text-secondary);
+  padding: 7px;
+  transform: none;
+  border-radius: 5px;
+}
+:is(.tag-header, .history-header) .header-top .btn-icon:hover {
+  background: var(--line-soft);
+  color: var(--text-primary);
+}
+.theme-fluent :is(.history-header, .tag-header) .header-top .btn-icon.active {
+  color: var(--accent-color) !important;
+  background: rgba(var(--accent-color-rgb), .1) !important;
+  box-shadow: none;
+}
+@media (max-width: 299px) {
+  .history-header .header-actions { gap: 1px; }
+  .history-header .header-top .btn-icon { padding-inline: 4px; }
+  .app-container .preferences-header .header-top { padding-inline: 5px; }
+  .app-container .preferences-header .header-top .btn-icon { padding-inline: 5px; }
+}
+
+@media (min-width: 640px) {
+  .history-header .header-leading { padding-left: 7px; }
+  .history-header .search-container, .batch-header .search-container {
+    display: grid;
+    grid-template-columns: minmax(160px, 1fr) minmax(0, auto);
+    align-items: center;
+    gap: 14px;
+    margin-top: 0;
+  }
+  .search-container .type-filters { padding-top: 0; }
+  .history-header .sequential-bar { justify-content: flex-start; gap: 16px; }
+  .sequential-bar .btn-icon { margin-left: auto; }
+  .pinned-reorder {
+    width: calc(100% - 12px);
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 6px;
+  }
+}
+
+.history-header .header-actions .clear-history {
+  margin-inline: clamp(2px, 1vw, 5px);
+}

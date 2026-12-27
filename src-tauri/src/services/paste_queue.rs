@@ -2,8 +2,15 @@ use crate::app_state::{AppDataDir, PasteQueue, PasteQueueState, SessionHistory, 
 use crate::database::DbState;
 use crate::error::AppResult;
 use crate::infrastructure::repository::clipboard_repo::ClipboardRepository;
+use crate::infrastructure::windows_api::window_tracker::is_valid_paste_target;
+use crate::services::clipboard_ops;
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager, State};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_INSERT, VK_LCONTROL,
+    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_V,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Step {
@@ -29,6 +36,7 @@ impl PasteQueueState {
         if target == 0 || self.targets.len() >= self.items.len() {
             return false;
         }
+        self.last_press = Some(std::time::Instant::now());
         self.targets.push_back(target);
         !std::mem::replace(&mut self.running, true)
     }
@@ -71,6 +79,39 @@ fn notify(app: &AppHandle) {
 #[tauri::command]
 pub fn set_paste_queue(app_handle: AppHandle, state: State<'_, PasteQueue>, item_ids: Vec<i64>) -> AppResult<()> {
     state.0.lock().unwrap().replace(item_ids);
+    notify(&app_handle);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn append_paste_queue(app_handle: AppHandle, item_ids: Vec<i64>) -> Result<(), String> {
+    let ids = super::clipboard_batch::selection_ids(item_ids)?;
+    let db = app_handle.state::<DbState>();
+    let session = app_handle.state::<SessionHistory>();
+    let state = app_handle.state::<PasteQueue>();
+    let settings = app_handle.state::<SettingsState>();
+    {
+        // Follow prune's DB -> session lock order. Don't let a deletion slip
+        // between the existence check and append. No image bytes are loaded.
+        let conn = db.conn.lock().map_err(|_| "BATCH_READ_FAILED")?;
+        let entries = session.0.lock().map_err(|_| "BATCH_READ_FAILED")?;
+        let mut lookup = conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM clipboard_history WHERE id=?)")
+            .map_err(|_| "BATCH_READ_FAILED")?;
+        for &id in &ids {
+            let exists = if id < 0 {
+                entries.iter().any(|entry| entry.id == id)
+            } else {
+                lookup.query_row([id], |row| row.get::<_, bool>(0)).map_err(|_| "BATCH_READ_FAILED")?
+            };
+            if !exists { return Err("BATCH_MISSING".into()); }
+        }
+        let mut queue = state.0.lock().map_err(|_| "BATCH_READ_FAILED")?;
+        if !settings.sequential_mode.load(Ordering::Relaxed) {
+            return Err("QUEUE_DISABLED".into());
+        }
+        // Only append. Replacing the queue would cancel pending hotkey presses.
+        queue.items.extend(ids);
+    }
     notify(&app_handle);
     Ok(())
 }
@@ -152,7 +193,11 @@ fn foreground() -> usize {
 #[tauri::command]
 pub fn paste_next_step(app_handle: AppHandle) {
     if !app_handle.state::<SettingsState>().sequential_mode.load(Ordering::Relaxed) { return; }
-    let start = app_handle.state::<PasteQueue>().0.lock().unwrap().request(foreground());
+    let target = foreground();
+    // A hotkey in our own search field or on a shell overlay must not
+    // consume a step or paste into a previously active, unrelated app.
+    if !is_valid_paste_target(target) { return; }
+    let start = app_handle.state::<PasteQueue>().0.lock().unwrap().request(target);
     if start {
         tauri::async_runtime::spawn(async move { drain(&app_handle).await });
     }
@@ -162,6 +207,7 @@ fn can_paste(app: &AppHandle, step: Step) -> bool {
     app.state::<SettingsState>().sequential_mode.load(Ordering::Relaxed)
         && !crate::app::window_manager::is_lightweight(app)
         && !crate::app::commands::hotkey_cmd::hotkeys_suppressed()
+        && is_valid_paste_target(step.target)
         && foreground() == step.target
         && app.state::<PasteQueue>().0.lock().unwrap().next() == Some(step)
 }
@@ -174,6 +220,25 @@ fn cancel(app: &AppHandle, step: Step, failed: bool) {
         drop(queue);
         if failed { let _ = app.emit("paste-queue-error", ()); }
     }
+}
+
+// A physical Alt-up can arrive between sampling Alt and restoring it in
+// SendInput. Keep counting presses, but let a burst finish before injecting.
+fn shortcut_busy(app: &AppHandle) -> bool {
+    let last = app.state::<PasteQueue>().0.lock().unwrap().last_press;
+    last.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(48))
+        || MODIFIERS.iter().chain([VK_V].iter()).any(|key| unsafe {
+            GetAsyncKeyState(key.0 as i32) < 0
+        })
+}
+
+async fn wait_for_release(app: &AppHandle, step: Step) -> bool {
+    let start = std::time::Instant::now();
+    while shortcut_busy(app) {
+        if !can_paste(app, step) || start.elapsed().as_secs() >= 10 { return false; }
+        tokio::time::sleep(std::time::Duration::from_millis(8)).await;
+    }
+    can_paste(app, step)
 }
 
 async fn drain(app: &AppHandle) {
@@ -207,8 +272,8 @@ async fn drain(app: &AppHandle) {
             notify(app);
             continue;
         };
-        if !can_paste(app, step) { cancel(app, step, false); continue; }
-        if crate::services::clipboard_ops::prepare_clipboard_payload(
+        if !wait_for_release(app, step).await { cancel(app, step, false); continue; }
+        if clipboard_ops::prepare_clipboard_payload(
             &content, &kind, html.as_deref(), kind == "rich_text" && html.is_some(),
         ).await.is_err() {
             cancel(app, step, true);
@@ -216,10 +281,25 @@ async fn drain(app: &AppHandle) {
         }
         // The user may have changed window, cleared the queue or disabled
         // sequential paste while the clipboard was being prepared.
-        if !can_paste(app, step) { cancel(app, step, false); continue; }
         let method = settings.paste_method.lock().unwrap().clone();
-        crate::services::clipboard_ops::send_paste_keystroke(&method, Some(&content), Some(&kind));
-        restore_held_alt();
+        let (sequence, own) = clipboard_ops::clipboard_sequences();
+        let valid = || can_paste(app, step)
+            && own == Some(sequence)
+            && crate::infrastructure::windows_api::win_clipboard::get_clipboard_sequence_number() == sequence;
+        if shortcut_busy(app) && !wait_for_release(app, step).await {
+            cancel(app, step, false);
+            continue;
+        }
+        let sent = if method == "game_mode" && matches!(kind.as_str(), "text" | "code" | "url" | "rich_text") {
+            clipboard_ops::send_queued_game_text(&content, &valid)
+        } else {
+            let ctrl_v = method != "shift_insert" || matches!(kind.as_str(), "image" | "video");
+            send_paste_batch(ctrl_v, valid)
+        };
+        if !sent {
+            cancel(app, step, true);
+            continue;
+        }
         // Allow the recipient to read the current clipboard before the next step.
         tokio::time::sleep(std::time::Duration::from_millis(40)).await;
 
@@ -248,30 +328,119 @@ async fn drain(app: &AppHandle) {
     }
 }
 
-// The shared paste routine releases modifiers. Restore Alt for repeated V
-// presses only if the user has not released it during that operation.
-fn restore_held_alt() {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        VK_MENU, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+const MODIFIERS: [VIRTUAL_KEY; 8] = [
+    VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN, VK_LCONTROL, VK_RCONTROL, VK_LSHIFT, VK_RSHIFT,
+];
+
+fn key_event(key: VIRTUAL_KEY, up: bool) -> INPUT {
+    let mut ki = KEYBDINPUT { wVk: key, ..Default::default() };
+    if up { ki.dwFlags |= KEYEVENTF_KEYUP; }
+    if matches!(key, VK_INSERT | VK_RCONTROL | VK_RMENU | VK_LWIN | VK_RWIN) {
+        ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } }
+}
+
+// Send the whole chord in one batch. Between separate modifier-up and
+// modifier-down calls a rapid second Alt+V could otherwise become plain V.
+fn paste_batch(ctrl_v: bool, down: impl Fn(VIRTUAL_KEY) -> bool) -> Vec<INPUT> {
+    let (needed, key) = if ctrl_v {
+        ([VK_LCONTROL, VK_RCONTROL], VK_V)
+    } else {
+        ([VK_LSHIFT, VK_RSHIFT], VK_INSERT)
     };
-    if !crate::app::hooks::PHYSICAL_ALT.load(Ordering::Relaxed) { return; }
-    let alt = INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_MENU, ..Default::default() } },
-    };
-    unsafe { SendInput(&[alt], std::mem::size_of::<INPUT>() as i32); }
+    let mut keys = Vec::with_capacity(10);
+    let mut held = false;
+    for modifier in MODIFIERS {
+        if !down(modifier) { continue; }
+        if needed.contains(&modifier) { held = true; }
+        else { keys.push((modifier, true)); }
+    }
+    if !held { keys.push((needed[0], false)); }
+    keys.push((key, false));
+    keys.iter().map(|&(k, up)| key_event(k, up))
+        .chain(keys.iter().rev().map(|&(k, up)| key_event(k, !up)))
+        .collect()
+}
+
+fn dispatch_batch(inputs: &[INPUT], valid: impl FnOnce() -> bool, mut send: impl FnMut(&[INPUT]) -> usize) -> bool {
+    if !valid() { return false; }
+    let sent = send(inputs);
+    if sent == inputs.len() { return true; }
+    // The second half exactly undoes the first in reverse order. If only a
+    // prefix was accepted, balance just those keys without retrying the paste.
+    let unbalanced = sent.min(inputs.len().saturating_sub(sent));
+    if unbalanced > 0 { send(&inputs[inputs.len() - unbalanced..]); }
+    false
+}
+
+fn send_paste_batch(ctrl_v: bool, valid: impl FnOnce() -> bool) -> bool {
+    let inputs = paste_batch(ctrl_v, |key| unsafe { GetAsyncKeyState(key.0 as i32) < 0 });
+    dispatch_batch(&inputs, valid, |batch| unsafe {
+        SendInput(batch, std::mem::size_of::<INPUT>() as i32) as usize
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn strokes(inputs: &[INPUT]) -> Vec<(VIRTUAL_KEY, bool)> {
+        inputs.iter().map(|input| {
+            let key = unsafe { input.Anonymous.ki };
+            (key.wVk, key.dwFlags.contains(KEYEVENTF_KEYUP))
+        }).collect()
+    }
+
+    #[test]
+    fn queue_shortcuts_restore_only_held_keys_in_one_batch() {
+        let inputs = paste_batch(true, |k| k == VK_LMENU);
+        assert_eq!(strokes(&inputs), [
+            (VK_LMENU, true), (VK_LCONTROL, false), (VK_V, false),
+            (VK_V, true), (VK_LCONTROL, true), (VK_LMENU, false),
+        ]);
+        let inputs = paste_batch(false, |k| matches!(k, VK_RSHIFT | VK_LMENU));
+        assert_eq!(strokes(&inputs), [
+            (VK_LMENU, true), (VK_INSERT, false), (VK_INSERT, true), (VK_LMENU, false),
+        ]);
+        assert!(unsafe { inputs[1].Anonymous.ki.dwFlags.contains(KEYEVENTF_EXTENDEDKEY) });
+        let inputs = paste_batch(true, |k| matches!(k, VK_RCONTROL | VK_RMENU));
+        assert_eq!(strokes(&inputs), [
+            (VK_RMENU, true), (VK_V, false), (VK_V, true), (VK_RMENU, false),
+        ]);
+        assert!(dispatch_batch(&inputs, || true, |batch| {
+            assert_eq!(batch.len(), 4);
+            batch.len()
+        }));
+    }
+
+    #[test]
+    fn queue_does_not_send_to_a_stale_target_or_accept_partial_input() {
+        let inputs = paste_batch(true, |k| matches!(k, VK_LSHIFT | VK_LMENU));
+        assert!(!dispatch_batch(&inputs, || false, |_| panic!("target changed")));
+        for accepted in 0..inputs.len() {
+            let mut calls = 0;
+            assert!(!dispatch_batch(&inputs, || true, |batch| {
+                calls += 1;
+                if calls == 1 { return accepted; }
+                let cleanup = strokes(batch);
+                assert!(!cleanup.contains(&(VK_V, false)));
+                assert_eq!(cleanup.len(), accepted.min(inputs.len() - accepted));
+                batch.len()
+            }));
+            assert_eq!(calls, if accepted == 0 { 1 } else { 2 });
+        }
+    }
+
     #[test]
     fn rapid_presses_start_one_consumer_and_preserve_copy_order() {
         let mut queue = PasteQueueState::default();
         queue.replace(vec![9, -1, 9]);
         assert!(queue.request(5));
+        assert!(queue.last_press.is_some());
+        queue.last_press = None;
         assert!(!queue.request(5));
+        assert!(queue.last_press.is_some(), "a queued press must renew the quiet period");
         assert!(!queue.request(5));
         assert!(!queue.request(5)); // no extra paste reserved for a future copy
         assert_eq!(queue.targets.len(), 3);

@@ -138,19 +138,35 @@ export const useHotkeyConfig = ({
   // These dedicated commands register shortcuts and persist the setting in
   // one operation. Keep the old UI state until Windows accepts the change.
   const changingQueue = useRef(false);
+  useEffect(() => {
+    const unlisten = listen<string>("sequential-hotkey-changed", ({ payload }) => {
+      setSequentialHotkey(payload);
+      pushToast(payload ? t("queue_key_changed").replace("{key}", payload) : t("queue_key_unavailable"), 4500);
+    });
+    return () => { unlisten.then(stop => stop()).catch(console.error); };
+  }, [pushToast, setSequentialHotkey, t]);
+
   const updateSequentialMode = useCallback(async (enabled: boolean) => {
-    if (changingQueue.current || enabled === sequentialMode) return;
-    if (enabled && checkHotkeyConflict(sequentialHotkey, "sequential")) return;
+    if (changingQueue.current) return false;
+    if (enabled === sequentialMode) return true;
+    if (enabled && sequentialHotkey.toUpperCase() !== "ALT+V" &&
+        checkHotkeyConflict(sequentialHotkey, "sequential")) return false;
     changingQueue.current = true;
     try {
-      await invoke("set_sequential_mode", { enabled });
+      const actual = await invoke<string>("set_sequential_mode", { enabled });
+      setSequentialHotkey(actual);
       setSequentialModeState(enabled);
+      if (enabled && actual.toUpperCase() !== sequentialHotkey.toUpperCase()) {
+        pushToast(t("queue_key_fallback").replace("{key}", actual), 4500);
+      }
+      return true;
     } catch (err) {
-      pushToast(t("queue_mode_failed") + String(err), 5000);
+      pushToast(t(err === "shortcut_in_use" ? "queue_key_unavailable" : "queue_mode_failed"), 4500);
+      return false;
     } finally {
       changingQueue.current = false;
     }
-  }, [sequentialMode, sequentialHotkey, checkHotkeyConflict, setSequentialModeState, pushToast, t]);
+  }, [sequentialMode, sequentialHotkey, checkHotkeyConflict, setSequentialModeState, setSequentialHotkey, pushToast, t]);
 
   const updateSequentialHotkey = useCallback(
     async (rawHotkey: string) => {
@@ -164,8 +180,8 @@ export const useHotkeyConfig = ({
       try {
         await invoke("set_sequential_hotkey", { hotkey: newHotkey });
         setSequentialHotkey(newHotkey);
-      } catch (err) {
-        pushToast(t("hotkey_register_failed") + String(err), 5000);
+      } catch {
+        pushToast(t("queue_key_rejected").replace("{key}", newHotkey), 4500);
       } finally {
         changingQueue.current = false;
         setIsRecordingSequential(false);

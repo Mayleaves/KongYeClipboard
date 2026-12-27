@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Manager, State};
 use crate::error::{AppResult, AppError};
 use super::hotkey_cmd::{
-    check_sequential_conflict, refresh_hotkeys, set_fullscreen_policy,
+    check_sequential_conflict, enable_sequential_binding, refresh_hotkeys, set_fullscreen_policy,
     sync_fullscreen_hotkeys, update_sequential_binding,
 };
 
@@ -14,17 +14,23 @@ pub fn set_sequential_mode(
     app_handle: AppHandle,
     state: State<'_, SettingsState>,
     enabled: bool,
-) -> AppResult<()> {
-    let hotkey = state.sequential_paste_hotkey.lock().unwrap().clone();
+) -> AppResult<String> {
     let db_state = app_handle.state::<DbState>();
-    update_sequential_binding(&app_handle, &state, enabled.then_some(hotkey.as_str()), enabled, || {
+    let persist = || {
         db_state.settings_repo.set("app.sequential_mode", &enabled.to_string()).map_err(AppError::from)
-    })?;
+    };
+    let effective = if enabled {
+        enable_sequential_binding(&app_handle, &state, persist)?
+    } else {
+        update_sequential_binding(&app_handle, &state, None, false, persist)?;
+        state.preferred_sequential_hotkey.lock().unwrap().clone()
+    };
+    *state.sequential_paste_hotkey.lock().unwrap() = effective.clone();
     state.sequential_mode.store(enabled, Ordering::Relaxed);
     if !enabled {
         crate::services::paste_queue::clear(&app_handle);
     }
-    Ok(())
+    Ok(effective)
 }
 
 #[tauri::command]
@@ -39,6 +45,7 @@ pub fn set_sequential_hotkey(
     update_sequential_binding(&app_handle, &state, Some(hotkey), enabled, || {
         db_state.settings_repo.set("app.sequential_hotkey", hotkey).map_err(AppError::from)
     })?;
+    *state.preferred_sequential_hotkey.lock().unwrap() = hotkey.to_owned();
     *state.sequential_paste_hotkey.lock().unwrap() = hotkey.to_owned();
     Ok(())
 }
@@ -95,7 +102,7 @@ pub fn save_setting(
             settings_state.arrow_key_selection.store(value == "true", Ordering::Relaxed);
         },
         "app.sequential_mode" => {
-            return set_sequential_mode(app_handle, settings_state, value == "true");
+            return set_sequential_mode(app_handle, settings_state, value == "true").map(|_| ());
         },
         "app.sequential_hotkey" => {
             return set_sequential_hotkey(app_handle, settings_state, value);
@@ -108,9 +115,6 @@ pub fn save_setting(
         },
         "app.sound_enabled" => {
             settings_state.sound_enabled.store(value == "true", Ordering::Relaxed);
-        },
-        "app.sound_paste_enabled" => {
-            settings_state.delete_after_paste.store(value != "false", Ordering::Relaxed);
         },
         "app.persistent" => {
             settings_state.persistent.store(value != "false", Ordering::Relaxed);
@@ -196,8 +200,13 @@ pub fn set_window_pinned(app_handle: AppHandle, state: State<'_, DbState>, pinne
 #[tauri::command]
 pub fn get_settings(
     state: State<'_, DbState>,
+    settings: State<'_, SettingsState>,
 ) -> AppResult<std::collections::HashMap<String, String>> {
-    state.settings_repo.get_all().map_err(AppError::from)
+    let mut values = state.settings_repo.get_all().map_err(AppError::from)?;
+    if settings.sequential_mode.load(Ordering::Relaxed) {
+        values.insert("app.sequential_hotkey".into(), settings.sequential_paste_hotkey.lock().unwrap().clone());
+    }
+    Ok(values)
 }
 
 
@@ -341,6 +350,7 @@ pub fn reset_settings(
     settings_state.merge_pdf_lines.store(true, Ordering::Relaxed);
     crate::services::paste_queue::clear(&app);
     { let mut guard = settings_state.main_hotkey.lock().unwrap(); *guard = main_hotkey.clone(); }
+    { let mut guard = settings_state.preferred_sequential_hotkey.lock().unwrap(); *guard = seq_hotkey.clone(); }
     { let mut guard = settings_state.sequential_paste_hotkey.lock().unwrap(); *guard = seq_hotkey.clone(); }
     { let mut guard = settings_state.rich_paste_hotkey.lock().unwrap(); *guard = rich_hotkey.clone(); }
     { let mut guard = settings_state.search_hotkey.lock().unwrap(); *guard = search_hotkey.clone(); }

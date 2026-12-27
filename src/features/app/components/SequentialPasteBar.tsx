@@ -57,8 +57,8 @@ export default function SequentialPasteBar({ t, pushToast }: SequentialPasteBarP
       <span className="sequential-count" role="status">
         {t("queue_remaining").replace("{count}", String(count ?? "…"))}
       </span>
-      <span className="sequential-target" title={t("queue_hint").replace("{hotkey}", hotkey)}>
-        <kbd>{hotkey}</kbd>{t(compact ? "queue_paste_short" : "queue_paste")}
+      <span className="sequential-target" title={hotkey ? t("queue_hint").replace("{hotkey}", hotkey) : t("queue_key_unavailable")}>
+        {hotkey ? <><kbd>{hotkey}</kbd>{t(compact ? "queue_paste_short" : "queue_paste")}</> : t("queue_no_key")}
       </span>
       <button
         className="btn-icon"

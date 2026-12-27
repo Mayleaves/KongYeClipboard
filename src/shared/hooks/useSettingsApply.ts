@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
+import { applyWindowTheme } from "../lib/windowTheme";
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 type PlatformInfo = {
@@ -26,7 +27,7 @@ export const useSettingsApply = ({
   vibrancyEnabled,
   colorMode
 }: UseSettingsApplyOptions) => {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!settingsLoaded) return;
 
     const root = document.documentElement;
@@ -34,36 +35,11 @@ export const useSettingsApply = ({
 
     let disposed = false;
 
-    // Hardcoded Fluent theme
-    root.classList.add("theme-fluent");
-    body.classList.add("theme-fluent");
-
     const updateColorMode = () => {
-      let actualMode: 'dark' | 'light' = 'dark';
-      if (colorMode === 'system') {
-        actualMode = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-      } else {
-        actualMode = colorMode;
-      }
-
-      if (actualMode === 'dark') {
-        root.classList.add("dark-mode");
-        body.classList.add("dark-mode");
-        root.classList.remove("light-mode");
-        body.classList.remove("light-mode");
-      } else {
-        root.classList.add("light-mode");
-        body.classList.add("light-mode");
-        root.classList.remove("dark-mode");
-        body.classList.remove("dark-mode");
-      }
-
-      invoke("set_theme", {
-        theme: "fluent",
-        color_mode: actualMode,
-        show_app_border: showAppBorder,
-        vibrancy_enabled: vibrancyEnabled
-      }).catch(console.error);
+      const actualMode = colorMode === 'system'
+        ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        : colorMode;
+      applyWindowTheme(actualMode, showAppBorder, vibrancyEnabled);
 
       // Notify sticky windows of the theme change
       emit("theme-changed", { colorMode: actualMode }).catch(() => {});
@@ -95,10 +71,6 @@ export const useSettingsApply = ({
         body.classList.remove("windows-10", "windows-11");
       });
       
-    root.classList.toggle("hide-app-border", !showAppBorder);
-    body.classList.toggle("hide-app-border", !showAppBorder);
-    root.classList.toggle("vibrancy-disabled", !vibrancyEnabled);
-    body.classList.toggle("vibrancy-disabled", !vibrancyEnabled);
 
     if (compactMode) {
       body.classList.add("compact-mode");

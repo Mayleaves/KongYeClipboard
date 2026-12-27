@@ -4,7 +4,29 @@ import { listen } from "@tauri-apps/api/event";
 import type { Dispatch, SetStateAction } from "react";
 import type { ClipboardEntry } from "../types";
 import { useHistoryStore } from "../store/historyStore";
+import { useBatchStore } from "../store/batchStore";
+import { useSettingsStore } from "../store/settingsStore";
 import { useUIStore } from "../store/uiStore";
+
+function backFromTags() {
+  const modal = document.querySelector<HTMLDialogElement>(".tm-dialog[open]");
+  if (modal) {
+    modal.dispatchEvent(new Event("cancel", { cancelable: true }));
+    return;
+  }
+  const drawer = document.querySelector<HTMLButtonElement>(".tm-backdrop");
+  if (drawer) drawer.click();
+  else useUIStore.getState().setShowTagManager(false);
+}
+
+function backFromSettings() {
+  const ui = useUIStore.getState();
+  if (ui.isRecording || ui.isRecordingSequential || ui.isRecordingRich || ui.isRecordingSearch) return;
+  if (ui.showAppSelector) return ui.setShowAppSelector(null);
+  const overlay = document.querySelector<HTMLElement>(".modal-overlay");
+  if (overlay) { overlay.click(); return; }
+  ui.backSettings();
+}
 
 interface UseKeyboardNavigationOptions {
   filteredHistory: ClipboardEntry[];
@@ -73,6 +95,7 @@ export const useKeyboardNavigation = ({
       if (!ev.data) return;
       // 等 IME 提交和 React 状态落地后再走粘贴管线。
       setTimeout(() => {
+        if (useBatchStore.getState().active) return;
         const latest = historyRef.current.find((item) => item.id === pending.id) ?? pending;
         copyToClipboard(latest.id, latest.content, latest.content_type, false, latest.is_external, latest.file_preview_exists);
       }, 0);
@@ -85,18 +108,28 @@ export const useKeyboardNavigation = ({
     // 监听 Rust 全局键盘钩子发送的导航事件
     const unlistenNav = listen<string>("navigation-action", (e) => {
       const action = e.payload;
+      const batch = useBatchStore.getState();
+      if (batch.active) {
+        if (action === "escape") batch.escape();
+        pendingImePasteRef.current = null;
+        return;
+      }
       const ui = useUIStore.getState();
       if (ui.ocrEntryId !== null) {
         if (action === "escape") ui.setOcrEntryId(null);
         return;
       }
 
-      // 如果有任何浮层/设置处于打开状态，只处理 escape 以关闭窗口
-      if (
-        showSettingsRef.current ||
-        showTagManagerRef.current ||
-        editingTagsIdRef.current !== null
-      ) {
+      if (showSettingsRef.current) {
+        if (action === "escape") backFromSettings();
+        return;
+      }
+
+      if (showTagManagerRef.current) {
+        if (action === "escape") backFromTags();
+        return;
+      }
+      if (editingTagsIdRef.current !== null) {
         if (action === "escape") {
           invoke("hide_window_cmd").catch(console.error);
         } else if (action.startsWith("quick-paste:")) {
@@ -215,18 +248,20 @@ export const useKeyboardNavigation = ({
       setSelectedIndex(0);
       selectedIndexRef.current = 0;
       pendingImePasteRef.current = null;
-      // 搜索框有值时保留搜索状态：用户让搜索框失焦是为了查看搜索结果（同时避免
-      // tag 面板遮挡），而不是关闭搜索。仅当无搜索内容时才隐藏搜索框。
-      const currentSearch = useHistoryStore.getState().search;
-      if (currentSearch.trim().length === 0) {
-        setShowSearchBox(false);
-      }
     };
 
     const unlistenBlur = listen("tauri://blur", handleReset);
     const unlistenHidden = listen("window-hidden", () => {
+      useBatchStore.getState().exit();
       useUIStore.getState().setOcrEntryId(null);
       handleReset();
+      // A non-activating panel can blur while a filter button is being
+      // pressed. Collapse a temporary toolbar only after the panel closes.
+      const { search, typeFilter } = useHistoryStore.getState();
+      if (!search.trim() && !typeFilter &&
+          useSettingsStore.getState().appSettings["app.show_search_box"] !== "true") {
+        setShowSearchBox(false);
+      }
     });
 
     return () => {
@@ -254,6 +289,21 @@ export const useKeyboardNavigation = ({
       const isArrowUp = e.key === "ArrowUp" || e.key === "Up" || e.keyCode === 38;
       const isArrowDown = e.key === "ArrowDown" || e.key === "Down" || e.keyCode === 40;
       const isTab = e.key === "Tab" || e.keyCode === 9;
+      const batch = useBatchStore.getState();
+      if (batch.active) {
+        pendingImePasteRef.current = null;
+        if (e.isComposing || e.keyCode === 229) return;
+        if (isEscape) {
+          e.preventDefault();
+          if (!e.repeat) batch.escape();
+        } else if (!isInputFocused && e.ctrlKey && !e.altKey && e.key.toLowerCase() === "a") {
+          e.preventDefault();
+          if (!e.repeat && batch.positions.size < batch.visible.length) batch.toggleAll();
+        } else if (isEnter && activeEl?.tagName !== "BUTTON") {
+          e.preventDefault();
+        }
+        return;
+      }
       
       if (isArrowUp || isArrowDown) {
         console.log(`[KeyboardNav Debug] Key pressed: ${e.key}, isComposing: ${e.isComposing}, keyCode: ${e.keyCode}`);
@@ -293,7 +343,12 @@ export const useKeyboardNavigation = ({
           invoke("frontend_log", { msg: `enter swallowed by overlay guard (settings=${showSettingsRef.current} tagMgr=${showTagManagerRef.current})` }).catch(() => {});
         }
         if (isEscape && !e.isComposing && e.keyCode !== 229) {
-          invoke("hide_window_cmd").catch(console.error);
+          if (showSettingsRef.current) {
+            if (!e.repeat) backFromSettings();
+          } else if (!e.repeat) {
+            e.preventDefault();
+            backFromTags();
+          }
         }
         return;
       }

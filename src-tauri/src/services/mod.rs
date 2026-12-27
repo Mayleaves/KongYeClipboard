@@ -2,6 +2,7 @@ pub mod clipboard;
 pub mod paste_queue;
 pub mod content_handler;
 pub mod clipboard_ops;
+pub mod clipboard_batch;
 pub mod clipboard_drag;
 pub mod image_ocr;
 pub mod clipboard_listener;

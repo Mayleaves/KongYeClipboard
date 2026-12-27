@@ -540,54 +540,6 @@ body.theme-acrylic .settings-view select.search-input option {
   opacity: 1;
 }
 
-.key-group {
-  display: flex;
-  gap: 6px;
-  cursor: pointer;
-  padding: 4px;
-  border-radius: 4px;
-  transition: background 0.2s;
-  margin-top: 4px;
-}
-
-.key-group.recording {
-  opacity: 0.8;
-}
-
-.key-cap {
-  position: relative;
-  min-width: 2.2em;
-  height: 2.2em;
-  padding: 0 0.5em;
-  margin: 0 3px;
-  background-color: var(--bg-element);
-  color: var(--text-primary);
-  border: var(--keycap-border);
-  border-radius: var(--keycap-radius);
-  box-shadow: var(--keycap-shadow);
-  transition: all 0.1s;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: inherit;
-  font-weight: 800;
-  text-transform: none;
-  font-size: 11px;
-}
-
-.key-cap::before,
-.key-cap::after {
-  content: none;
-}
-
-.key-group:active .key-cap,
-.key-group.recording .key-cap {
-  transform: var(--keycap-active-transform);
-  box-shadow: var(--keycap-active-shadow);
-  background-color: var(--bg-button);
-}
-
 .segmented-control {
   display: flex;
   background: var(--bg-element);

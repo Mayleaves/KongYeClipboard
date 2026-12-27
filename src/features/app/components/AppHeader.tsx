@@ -3,6 +3,8 @@ import type { RefObject } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ChevronLeft,
+  History,
+  ListChecks,
   ListOrdered,
   Pin,
   PinOff,
@@ -21,13 +23,17 @@ import { useUIStore } from "../../../shared/store/uiStore";
 import { useSettingsStore } from "../../../shared/store/settingsStore";
 import TypeFilterBar from "./TypeFilterBar";
 import SequentialPasteBar from "./SequentialPasteBar";
+import BatchToolbar from "./BatchToolbar";
+import WindowWidthButton from "./WindowWidthButton";
+import { useWideLayout } from "../../../shared/hooks/useWideLayout";
+import { useBatchStore } from "../../../shared/store/batchStore";
 
 interface AppHeaderProps {
   t: (key: string) => string;
   searchInputRef: RefObject<HTMLInputElement | null>;
   allTags: string[];
   clearHistory: () => void;
-  onSequentialModeChange: (enabled: boolean) => void;
+  onSequentialModeChange: (enabled: boolean) => Promise<boolean>;
   pushToast: (message: string) => void;
 }
 
@@ -41,9 +47,16 @@ const AppHeader = ({
 }: AppHeaderProps) => {
   const sequentialMode = useSettingsStore(state => state.sequentialMode);
   const settingsLoaded = useSettingsStore(state => state.settingsLoaded);
+  const selecting = useBatchStore(state => state.active);
+  const wide = useWideLayout();
+  const enterSelection = useBatchStore(state => state.enter);
   const {
     showSettings,
     setShowSettings,
+    settingsPage,
+    settingsChangeCount,
+    backSettings,
+    visitSettings,
     showTagManager,
     setShowTagManager,
     tagManagerEnabled,
@@ -54,6 +67,7 @@ const AppHeader = ({
 
   const {
     search,
+    typeFilter,
     setSearch,
     setIsComposing,
     showTagFilter,
@@ -64,7 +78,7 @@ const AppHeader = ({
   } = useHistoryStore();
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
-    if (!(e.target as HTMLElement).closest('button, input, select, textarea')) {
+    if (!(e.target as HTMLElement).closest('button, input, select, textarea, .modal-overlay')) {
       getCurrentWindow().startDragging().catch(console.error);
     }
   }, []);
@@ -92,80 +106,98 @@ const AppHeader = ({
   }, [sequentialMode, pushToast, t]);
 
   return (
-  <header onMouseDown={handleMouseDown}>
-    <div className="header-top">
-      <div className="header-leading">
-        {(showSettings || showTagManager) && (
-          <button className="btn-icon" onClick={() => {
-            if (showTagManager) setShowTagManager(false);
-            else setShowSettings(false);
-          }}>
-            <ChevronLeft size={18} />
+  <header className={selecting ? "batch-header" : showSettings ? "preferences-header" :
+    showTagManager ? "tag-header" : "history-header"} onMouseDown={handleMouseDown}>
+    {selecting ? (
+      <BatchToolbar t={t} pushToast={pushToast} onSequentialModeChange={onSequentialModeChange} />
+    ) : (
+      <div className="header-top">
+        <div className="header-leading">
+          {(showSettings || showTagManager) && (
+            <button className="btn-icon" aria-label={t("pref_back")} title={t("pref_back")} onClick={() => {
+              if (showTagManager) setShowTagManager(false);
+              else backSettings();
+            }}>
+              <ChevronLeft size={18} />
+            </button>
+          )}
+          <div className="header-drag-region" style={{ flex: 1, alignSelf: 'stretch' }}>
+            <span className="header-title">
+              {showTagManager && tagManagerEnabled
+                  ? (t('tag_manager') || '标签管理')
+                  : showSettings
+                    ? t(wide || settingsPage === "home" ? "settings" : "pref_" + settingsPage)
+                    : wide ? t('history_title') : ''}
+            </span>
+          </div>
+        </div>
+        <div className="header-actions">
+          {showSettings && settingsPage !== "changes" && (
+            <button className="btn-icon settings-changes-link" title={t("pref_changes")} aria-label={t("pref_changes")}
+              onClick={() => visitSettings("changes")}>
+              <History size={15} />
+              <span>{t("pref_changes")}</span>
+              {settingsChangeCount > 0 && <b>{settingsChangeCount}</b>}
+            </button>
+          )}
+          <button
+            className={`btn-icon ${isWindowPinned ? 'active' : ''}`}
+            title={t('pin')}
+            onClick={() => {
+              const newVal = !isWindowPinned;
+              setIsWindowPinned(newVal);
+              invoke("set_window_pinned", { pinned: newVal }).catch(console.error);
+            }}
+          >
+            {isWindowPinned ? <PinOff size={16} /> : <Pin size={16} />}
           </button>
-        )}
-        <div className="header-drag-region" style={{ flex: 1, alignSelf: 'stretch' }}>
-          <span className="header-title">
-            {showTagManager && tagManagerEnabled
-                ? (t('tag_manager') || '标签管理')
-                : showSettings
-                  ? t('settings')
-                  : ''}
-          </span>
+
+          {!showSettings && !showTagManager && (
+            <>
+              <button
+                className={`btn-icon ${sequentialMode ? 'active' : ''}`}
+                title={t('sequential_paste_mode')}
+                aria-label={t('sequential_paste_mode')}
+                aria-pressed={sequentialMode}
+                disabled={!settingsLoaded}
+                onClick={() => onSequentialModeChange(!sequentialMode)}
+              >
+                <ListOrdered size={16} />
+              </button>
+              <button className="btn-icon" title={t('batch_select')} aria-label={t('batch_select')}
+                disabled={!settingsLoaded} onClick={enterSelection}>
+                <ListChecks size={16} />
+              </button>
+              {tagManagerEnabled && (
+                <button className="btn-icon" title={t('tag_manager') || '标签管理'} onClick={() => setShowTagManager(true)}>
+                  <Tag size={16} />
+                </button>
+              )}
+              <button className="btn-icon clear-history" title={t('clear_history')} onClick={clearHistory}>
+                <Trash2 size={16} />
+              </button>
+              <button className="btn-icon" title={t('settings')} onClick={() => setShowSettings(true)}>
+                <SettingsIcon size={16} />
+              </button>
+            </>
+          )}
+          <WindowWidthButton t={t} pushToast={pushToast} />
+          <button className="btn-icon" title={t('hide')} onClick={async () => {
+            invoke("hide_window_cmd").catch(console.error);
+          }}>
+            <X size={16} />
+          </button>
         </div>
       </div>
-      <div style={{ display: 'flex', gap: '4px' }}>
-        <button
-          className={`btn-icon ${isWindowPinned ? 'active' : ''}`}
-          title={t('pin')}
-          onClick={() => {
-            const newVal = !isWindowPinned;
-            setIsWindowPinned(newVal);
-            invoke("set_window_pinned", { pinned: newVal }).catch(console.error);
-          }}
-        >
-          {isWindowPinned ? <PinOff size={16} /> : <Pin size={16} />}
-        </button>
 
-        {!showSettings && !showTagManager && (
-          <>
-            <button
-              className={`btn-icon ${sequentialMode ? 'active' : ''}`}
-              title={t('sequential_paste_mode')}
-              aria-label={t('sequential_paste_mode')}
-              aria-pressed={sequentialMode}
-              disabled={!settingsLoaded}
-              onClick={() => onSequentialModeChange(!sequentialMode)}
-            >
-              <ListOrdered size={16} />
-            </button>
-            <button className="btn-icon" title={t('clear_history')} onClick={clearHistory}>
-              <Trash2 size={16} />
-            </button>
-            {tagManagerEnabled && (
-              <button className="btn-icon" title={t('tag_manager') || '标签管理'} onClick={() => setShowTagManager(true)}>
-                <Tag size={16} />
-              </button>
-            )}
-            <button className="btn-icon" title={t('settings')} onClick={() => setShowSettings(true)}>
-              <SettingsIcon size={16} />
-            </button>
-          </>
-        )}
-        <button className="btn-icon" title={t('hide')} onClick={async () => {
-          invoke("hide_window_cmd").catch(console.error);
-        }}>
-          <X size={16} />
-        </button>
-      </div>
-    </div>
-
-    {sequentialMode && !showSettings && !showTagManager && (
+    )}
+    {sequentialMode && !showSettings && !showTagManager && !selecting && (
       <SequentialPasteBar t={t} pushToast={pushToast} />
     )}
 
     {!showSettings && !showTagManager && (
       <AnimatePresence>
-        {(showSearchBox || search.trim().length > 0) && (
+        {(showSearchBox || typeFilter !== null || search.trim().length > 0) && (
           <motion.div
             initial={{ height: 0, opacity: 0, overflow: 'hidden' }}
             animate={{

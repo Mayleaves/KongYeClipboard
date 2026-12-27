@@ -2,7 +2,9 @@ import { useRef, useEffect, useState, useMemo, memo } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { emitTo } from "@tauri-apps/api/event";
 import { compactPreviewController } from "../lib/compactPreviewController";
+import { previewHtml } from "../lib/previewHtml";
 import ClipboardQuickAction from "./ClipboardQuickAction";
+import ClipboardItemHeader from "./ClipboardItemHeader";
 import { renderCodePreview } from "./CodePreview";
 import type { CompactPreviewAnchor } from "../lib/compactPreviewController";
 import {
@@ -10,13 +12,11 @@ import {
     PinOff,
     Eye,
     EyeOff,
+    LockKeyhole,
     ExternalLink,
     Tag,
     X,
     FileText,
-    Image as ImageIcon,
-    Link as LinkIcon,
-    Code,
     File,
     Plus,
     Video,
@@ -32,7 +32,7 @@ import {
 } from "lucide-react";
 import { motion } from "framer-motion";
 import type { ClipboardItemProps } from "../types";
-import { getConciseTime, getTagColor } from "../../../shared/lib/utils";
+import { getTagColor } from "../../../shared/lib/utils";
 import HtmlContent from "../../../shared/components/HtmlContent";
 import { toTauriLocalImageSrc } from "../../../shared/lib/localImageSrc";
 import { getRichTextSnapshotDataUrl } from "../../../shared/lib/richTextSnapshot";
@@ -42,6 +42,8 @@ import { peekRecentThumb } from "../../../shared/lib/thumbnailCache";
 import { useSettingsStore } from "../../../shared/store/settingsStore";
 import { useHistoryStore } from "../../../shared/store/historyStore";
 import { useUIStore } from "../../../shared/store/uiStore";
+import { isSensitiveHiddenEntry, useBatchStore } from "../../../shared/store/batchStore";
+import "./BatchSelection.css";
 
 const RICH_IMAGE_FALLBACK_PREFIX = "<!--WINPASTE_RICH_IMAGE:";
 const RICH_IMAGE_FALLBACK_SUFFIX = "-->";
@@ -88,23 +90,6 @@ const seekVideoPreviewFrame = (video: HTMLVideoElement | null) => {
     if (target <= 0) return;
     try { video.currentTime = target; } catch {}
 };
-const getIcon = (type: string) => {
-    switch (type) {
-        case "text": return <FileText size={14} />;
-        case "image": return <ImageIcon size={14} />;
-        case "url": return <LinkIcon size={14} />;
-        case "code": return <Code size={14} />;
-        case "file": return <File size={14} />;
-        case "video": return <Video size={14} />;
-        default: return <FileText size={14} />;
-    }
-};
-
-const renderSourceAppIcon = (iconSrc: string | null, contentType: string, sourceApp: string) => {
-    if (!iconSrc) return getIcon(contentType);
-    return <img src={iconSrc} alt={`${sourceApp} icon`} className="source-app-icon" loading="lazy" />;
-};
-
 const getFallbackFileIcon = (filePath: string) => {
     const ext = filePath.split('.').pop()?.toLowerCase();
     switch (ext) {
@@ -137,14 +122,18 @@ const ClipboardItem = ({
     t,
     onExternalMissing
 }: ClipboardItemProps & { t: (key: string) => string }) => {
-    const { language, richTextSnapshotPreview, showSourceAppIcon, compactMode, privacyProtection, autoHideTags, colorMode, clipboardItemFontSize, clipboardTagFontSize } = useSettingsStore();
+    const { language, richTextSnapshotPreview, showSourceAppIcon, compactMode, autoHideTags, colorMode, clipboardItemFontSize, clipboardTagFontSize } = useSettingsStore();
     const { tagInput, revealedIds, editingTagsId } = useHistoryStore();
     const windowShowTick = useUIStore((s) => s.windowShowTick);
-    const isSelected = useHistoryStore(s => s.isKeyboardMode && index === s.selectedIndex);
+    const batchActive = useBatchStore(s => s.active);
+    const batchBusy = useBatchStore(s => s.busy || s.confirming);
+    const batchPosition = useBatchStore(s => s.positions.get(item.id));
+    const toggleBatch = useBatchStore(s => s.toggle);
+    const isSelected = useHistoryStore(s => !batchActive && s.isKeyboardMode && index === s.selectedIndex);
 
-    const isSensitiveHidden = privacyProtection && (item.tags?.includes('sensitive') || item.tags?.includes('密码') || item.tags?.includes('password')) && !revealedIds.has(item.id);
+    const isSensitiveHidden = isSensitiveHiddenEntry(item);
     const isRevealed = revealedIds.has(item.id);
-    const isEditingTags = editingTagsId === item.id;
+    const isEditingTags = !batchActive && editingTagsId === item.id;
 
     const tagInputRef = useRef<HTMLInputElement>(null);
     const [localTagInput, setLocalTagInput] = useState(tagInput);
@@ -171,6 +160,7 @@ const ClipboardItem = ({
     const hoverGeneration = useRef(0);
     const dragOrigin = useRef<{ pointerId: number; x: number; y: number } | null>(null);
     const suppressClick = useRef(false);
+    const batchPress = useRef(false);
 
     const cancelHover = (allowTransfer = false) => {
         hoverGeneration.current++;
@@ -192,11 +182,18 @@ const ClipboardItem = ({
         }
     };
 
-    const richTextFallback = item.content_type === "rich_text" && item.html_content ? (() => { const { cleanHtml, imagePayload } = extractRichImageFallback(item.html_content); return { cleanHtml: cleanHtml || item.html_content, imageSrc: resolveRichImageSrc(imagePayload) }; })() : null;
-    const richTextCleanHtml = richTextFallback?.cleanHtml || item.html_content || "";
+    const displayHtml = useMemo(() => item.content_type === "rich_text" && !isSensitiveHidden
+        ? previewHtml(item.source_app, item.html_content) : undefined,
+        [item.content_type, item.source_app, item.html_content, isSensitiveHidden]);
+    const richTextFallback = useMemo(() => {
+        if (!displayHtml) return null;
+        const { cleanHtml, imagePayload } = extractRichImageFallback(displayHtml);
+        return { cleanHtml: cleanHtml || displayHtml, imageSrc: resolveRichImageSrc(imagePayload) };
+    }, [displayHtml]);
+    const richTextCleanHtml = richTextFallback?.cleanHtml || "";
     const richTextSnapshotDisplayMaxHeight = compactMode ? 40 : 64;
     const richTextSnapshotRenderMaxHeight = compactMode ? 100 : 200;
-    const canShowCompactPreview = !isEditingTags
+    const canShowCompactPreview = !batchActive && !isEditingTags
         && !(item.is_external && item.file_preview_exists === false);
 
     const codePreview = useMemo(() => isSensitiveHidden ? null :
@@ -243,23 +240,28 @@ const ClipboardItem = ({
         const resolvedColorMode = colorMode === "system"
             ? (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
             : colorMode;
+        // Share only the visible header. Locked entries never send content or paths.
+        const presentation = {
+            contentType: item.content_type,
+            sourceApp: item.source_app,
+            sourceAppIcon: showSourceAppIcon ? (peekSourceAppIcon(item.source_app_path) ?? sourceAppIcon) : null,
+            pinned: item.is_pinned,
+            timestamp: item.timestamp,
+            language,
+            colorMode: resolvedColorMode,
+            clipboardItemFontSize,
+            clipboardTagFontSize
+        };
         if (item.is_external && item.file_preview_exists === false) return;
         if (isSensitiveHidden) {
             // 隐私保护开启且条目未解锁时,不要把内容(文本/图片/富文本)送到预览窗,
             // 否则紧凑模式下鼠标悬停就等于直接暴露明文。
             try {
                 await compactPreviewController.show(anchor, {
-                    contentType: item.content_type,
+                    ...presentation,
                     content: "",
                     preview: "",
-                    sourceApp: item.source_app,
-                    timestamp: item.timestamp,
-                    language,
-                    theme: "fluent",
-                    colorMode: resolvedColorMode,
                     richTextSnapshotPreview: false,
-                    clipboardItemFontSize,
-                    clipboardTagFontSize,
                     masked: true
                 }, previewOwner);
             } catch (err) {
@@ -284,19 +286,12 @@ const ClipboardItem = ({
             // A drag or mouse leave may have cancelled the preview while we fetched the image.
             if (generation !== hoverGeneration.current || !hoverAnchorRef.current) return;
             await compactPreviewController.show(anchor, {
+                ...presentation,
                 entryId: item.id,
-                contentType: item.content_type,
                 content,
                 preview: item.preview,
-                htmlContent: item.html_content,
-                sourceApp: item.source_app,
-                timestamp: item.timestamp,
-                language,
-                theme: "fluent",
-                colorMode: resolvedColorMode,
-                richTextSnapshotPreview,
-                clipboardItemFontSize,
-                clipboardTagFontSize
+                htmlContent: displayHtml,
+                richTextSnapshotPreview
             }, previewOwner);
         } catch (err) {
             console.error("Failed to show compact preview:", err);
@@ -314,7 +309,7 @@ const ClipboardItem = ({
 
     useEffect(() => { if (isEditingTags && tagInputRef.current) tagInputRef.current.focus(); }, [isEditingTags]);
     useEffect(() => { if (!canShowCompactPreview) void compactPreviewController.hide(previewOwner); }, [canShowCompactPreview, previewOwner]);
-    useEffect(() => () => cancelHover(), [previewOwner, isSensitiveHidden, isEditingTags, windowShowTick]);
+    useEffect(() => () => cancelHover(), [previewOwner, isSensitiveHidden, isEditingTags, batchActive, windowShowTick]);
 
     useEffect(() => {
         if (!item.is_external || item.file_preview_exists === false || !onExternalMissing) return;
@@ -411,10 +406,13 @@ const ClipboardItem = ({
 
     return (
         <motion.div ref={itemRef} id={id} layout={!disableLayout} initial={false} animate={{ marginBottom: 0 }} exit={{ opacity: 0, scale: 0.95 }} transition={{ duration: 0.1 }}
-            className={`history-item ${isSelected ? "selected" : ""} ${compactMode ? "compact" : ""} ${item.is_pinned ? "pinned" : ""} ${item.content_type === 'file' ? 'file-item' : ''}`}
+            data-batch-long-index={batchPosition && batchPosition >= 100 ? "" : undefined}
+            className={`history-item ${isSelected ? "selected" : ""} ${compactMode ? "compact" : ""} ${item.is_pinned ? "pinned" : ""} ${item.content_type === 'file' ? 'file-item' : ''} ${batchActive ? "batch-mode" : ""} ${batchPosition !== undefined ? "batch-selected" : ""}`}
             data-selected={isSelected}
             onPointerDown={(e) => {
                 if (e.pointerType !== "mouse" || e.button !== 0) return;
+                // Releasing Ctrl just before the mouse button must never paste the entry.
+                batchPress.current = batchActive || e.ctrlKey;
                 // Releasing a button or reorder handle over the card sends click to the card.
                 suppressClick.current = !!(e.target as Element).closest(CARD_CONTROLS);
                 cancelHover();
@@ -429,7 +427,7 @@ const ClipboardItem = ({
                 dragOrigin.current = null;
                 suppressClick.current = true;
                 e.currentTarget.releasePointerCapture(e.pointerId);
-                if (isEditingTags || isSensitiveHidden || (item.is_external && item.file_preview_exists === false)) return;
+                if (batchActive || batchPress.current || e.ctrlKey || isEditingTags || isSensitiveHidden || (item.is_external && item.file_preview_exists === false)) return;
                 void startDrag();
             }}
             onPointerUp={() => { dragOrigin.current = null; }}
@@ -443,12 +441,29 @@ const ClipboardItem = ({
             }}
             onClick={(e) => {
                 if (suppressClick.current || (e.target as Element).closest(CARD_CONTROLS)) return;
+                const batchClick = batchActive || batchPress.current || e.ctrlKey;
+                batchPress.current = false;
+                if (batchClick) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cancelHover();
+                    if (!batchBusy) toggleBatch(item.id, e.shiftKey);
+                    return;
+                }
                 if (item.is_external && item.file_preview_exists === false) { onSelect(); onOpen(e); return; }
                 cancelHover();
                 onCopy(false);
                 onSelect();
             }}
-            onContextMenu={(e) => { if ((e.target as HTMLElement).closest(CARD_CONTROLS)) return; if (item.is_external && item.file_preview_exists === false) { onSelect(); onOpen(e); return; } cancelHover(); e.preventDefault(); onCopy(true); onSelect(); }}
+            onContextMenu={(e) => {
+                if (batchActive) { e.preventDefault(); return; }
+                if ((e.target as HTMLElement).closest(CARD_CONTROLS)) return;
+                if (item.is_external && item.file_preview_exists === false) { onSelect(); onOpen(e); return; }
+                cancelHover();
+                e.preventDefault();
+                onCopy(true);
+                onSelect();
+            }}
             onMouseEnter={(e) => {
                 if (!canShowCompactPreview || e.buttons) return;
                 compactPreviewController.keepOpen(previewOwner);
@@ -463,7 +478,10 @@ const ClipboardItem = ({
                         : { left: e.clientX, top: e.clientY, width: 0, height: 0 }
                 };
                 if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
-                hoverTimerRef.current = setTimeout(() => { if (hoverAnchorRef.current) showCompactPreview(hoverAnchorRef.current); }, 200);
+                const delay = compactPreviewController.beginHover();
+                hoverTimerRef.current = setTimeout(() => {
+                    if (hoverAnchorRef.current) void showCompactPreview(hoverAnchorRef.current);
+                }, delay);
             }}
             onMouseMove={(e) => {
                 if (!canShowCompactPreview || e.buttons) return;
@@ -478,17 +496,34 @@ const ClipboardItem = ({
             }}
             onMouseLeave={() => cancelHover(true)}
         >
-            <div className="item-header">
-                <div className="item-app-info">
-                    {dragControls && <div className="drag-handle" onPointerDown={(e) => dragControls.start(e)} style={{ cursor: 'grab', opacity: 0.5, marginRight: '4px' }}><GripVertical size={12} /></div>}
-                    {item.is_pinned && !dragControls && <Pin size={10} style={{ color: 'var(--accent-color)', marginRight: '-2px', flexShrink: 0 }} />}
-                    {showSourceAppIcon ? renderSourceAppIcon(sourceAppIcon, item.content_type, item.source_app) : getIcon(item.content_type)}
-                    <span style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap', minWidth: 0, flex: 1 }}>{item.source_app}</span>
-                </div>
-                <div className="item-timestamp" style={{ flexShrink: 0 }}>{getConciseTime(item.timestamp, language)}</div>
-            </div>
+            {batchActive && (
+                <button
+                    type="button"
+                    className="batch-toggle"
+                    aria-pressed={batchPosition !== undefined}
+                    aria-label={t('batch_toggle')}
+                    title={t('batch_toggle')}
+                    disabled={batchBusy}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        toggleBatch(item.id, e.shiftKey);
+                    }}
+                >
+                    {batchPosition}
+                </button>
+            )}
+            <ClipboardItemHeader sourceApp={item.source_app} sourceAppIcon={showSourceAppIcon ? sourceAppIcon : null}
+                contentType={item.content_type} timestamp={item.timestamp} language={language} pinned={item.is_pinned && (!dragControls || batchActive)}>
+                {!batchActive && dragControls && <div className="drag-handle" onPointerDown={(e) => dragControls.start(e)} style={{ cursor: 'grab', opacity: 0.5, marginRight: '4px' }}><GripVertical size={12} /></div>}
+            </ClipboardItemHeader>
             {compactMode && item.is_pinned && <div className="compact-pinned-indicator"><Pin size={10} fill="currentColor" /></div>}
-            <div className={`content-preview ${item.content_type === 'rich_text' ? 'rich-text' : ''} ${item.content_type === 'file' ? 'file-preview' : ''} ${isSensitiveHidden ? 'sensitive-blur' : ''}`}>
+            {batchActive && isSensitiveHidden ? (
+                <div className="content-preview sensitive-blur">
+                    <div className="batch-masked">
+                        <LockKeyhole size={14} aria-hidden />{t('tag_masked')}
+                    </div>
+                </div>
+            ) : <div className={`content-preview ${item.content_type === 'rich_text' ? 'rich-text' : ''} ${item.content_type === 'file' ? 'file-preview' : ''} ${isSensitiveHidden ? 'sensitive-blur' : ''}`}>
                 {codePreview ?? (item.content_type === "image" ? (
                     <div style={{ position: 'relative' }}>
                         {item.is_external && item.file_preview_exists === false ? <div className="image-preview error-placeholder" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-secondary)', color: 'var(--text-secondary)', height: '100px', fontSize: '12px' }}><ImageOff size={24} style={{ marginBottom: '8px', opacity: 0.5 }} /><span style={{ marginBottom: '8px' }}>{t('image_deleted')}</span><span style={{ fontSize: '10px', opacity: 0.7, maxWidth: '80%', wordBreak: 'break-all', textAlign: 'center' }}>{deletedImageName}</span></div> : imageTilePending ? <div className="image-preview-pending" /> : <img src={listImageSrc} alt={t('image_preview')} className="image-preview" style={isSensitiveHidden ? { filter: 'blur(8px)' } : {}} onLoad={(e) => resetImageErrorState(e.currentTarget)} onError={(e) => { e.currentTarget.style.display = 'none'; e.currentTarget.parentElement?.classList.add('image-load-error'); }} />}
@@ -503,7 +538,7 @@ const ClipboardItem = ({
                 ) : (
                     isSensitiveHidden ? <div style={{ minHeight: '24px', opacity: 0.6, fontStyle: 'italic', display: 'flex', alignItems: 'center', gap: '8px', fontFamily: 'var(--font-mono)' }}><span style={{ letterSpacing: '1px' }}>{item.preview.substring(0, 3)}...</span><span style={{ fontSize: '10px', opacity: 0.7 }}>({item.content.length} {t('chars')})</span></div> : item.preview
                 ))}
-            </div>
+            </div>}
             <div className="item-footer">
                 {(!autoHideTags || isEditingTags) && (
                     <div className="item-tags-container">
@@ -575,7 +610,8 @@ const ClipboardItem = ({
                     </div>
                 )}
                 {!isEditingTags && autoHideTags && <div className="item-tags-placeholder" />}
-                <div className="item-actions">
+                {/* Keep the action row in flow so tags retain the same wrapping during selection. */}
+                <div className="item-actions" inert={batchActive}>
                     {!isSensitiveHidden && !(item.is_external && item.file_preview_exists === false) && (
                         <ClipboardQuickAction item={item} t={t} />
                     )}
@@ -593,5 +629,8 @@ const ClipboardItem = ({
 };
 
 export default memo(ClipboardItem, (prev, next) => {
-    return prev.index === next.index && prev.item.id === next.item.id && prev.item.timestamp === next.item.timestamp && prev.item.content === next.item.content && prev.item.is_pinned === next.item.is_pinned && prev.item.tags === next.item.tags && prev.item.file_preview_exists === next.item.file_preview_exists;
+    return prev.index === next.index && prev.item.id === next.item.id &&
+        prev.item.timestamp === next.item.timestamp && prev.item.content === next.item.content &&
+        prev.item.preview === next.item.preview && prev.item.is_pinned === next.item.is_pinned &&
+        prev.item.tags === next.item.tags && prev.item.file_preview_exists === next.item.file_preview_exists;
 });

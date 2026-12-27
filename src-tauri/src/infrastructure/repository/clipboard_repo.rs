@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use crate::domain::models::ClipboardEntry;
+use crate::domain::models::{starts_with_ci, ClipboardEntry};
 use crate::infrastructure::encryption;
 use crate::database::{
     calc_text_hash, calc_image_hash, 
@@ -81,11 +81,11 @@ type SearchRawRow = (
     Option<String>, // source_file_path
 );
 
-/// The search UI fetches raster thumbnails by id. Never collect hundreds
+/// Search and history lists fetch raster thumbnails by id. Never collect hundreds
 /// of multi-MB data URLs just to return the matches. Keep the column order
 /// in sync with `map_search_row`.
 const SEARCH_SELECT_COLS: &str = "ch.id, ch.content_type,
-    CASE WHEN ch.content_type = 'image'
+    CASE WHEN ch.content_type = 'image' AND ch.is_external = 0
           AND substr(ch.content, 1, 11) LIKE 'data:image/'
           AND substr(ch.content, 1, 14) NOT LIKE 'data:image/svg'
          THEN '' ELSE ch.content END,
@@ -314,8 +314,8 @@ impl SqliteClipboardRepository {
         }
     }
 
-    /// Build an entry from a raw search row, decrypting on the way. Pure
-    /// CPU work — never call this while holding the connection lock.
+    /// Search decrypts after releasing the reader lock. History decodes one
+    /// row at a time so encrypted screenshots never accumulate in memory.
     fn search_raw_row_to_entry(&self, row: SearchRawRow) -> ClipboardEntry {
         let (
             id, content_type, content_raw, html_raw, source_app, timestamp,
@@ -1024,6 +1024,84 @@ impl SqliteClipboardRepository {
     }
 }
 
+impl SqliteClipboardRepository {
+    /// The list resolves screenshot thumbnails by ID; callers of get_history
+    /// still receive the full payload, as do copy, hover and drag by ID.
+    pub fn get_history_list(&self, limit: i32, offset: i32, content_type: Option<&str>) -> Result<Vec<ClipboardEntry>, String> {
+        self.history_page(limit, offset, content_type, true)
+    }
+
+    fn history_page(&self, limit: i32, offset: i32, content_type: Option<&str>, for_list: bool) -> Result<Vec<ClipboardEntry>, String> {
+        let columns = if for_list {
+            SEARCH_SELECT_COLS
+        } else {
+            "ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.timestamp,
+             ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order,
+             ch.source_app_path, ch.source_file_path"
+        };
+        let filter = if content_type.is_some() { "WHERE ch.content_type = ?3" } else { "" };
+        let sql = format!("SELECT {columns} FROM clipboard_history ch {filter}
+                           ORDER BY ch.is_pinned DESC, ch.pinned_order DESC, ch.timestamp DESC, ch.id DESC
+                           LIMIT ?1 OFFSET ?2");
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut history = Vec::new();
+        #[cfg(not(feature = "portable"))]
+        let mut repairs = Vec::new();
+        {
+            let mut statement = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let mut rows = match content_type {
+                Some(kind) => statement.query(params![limit, offset, kind]),
+                None => statement.query(params![limit, offset]),
+            }.map_err(|e| e.to_string())?;
+
+            while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+                let raw = map_search_row(row).map_err(|e| e.to_string())?;
+                // Preserve the existing lazy encryption repair without keeping
+                // duplicate raw content strings alive for the whole page.
+                #[cfg(not(feature = "portable"))]
+                let (content_encrypted, preview_encrypted, html_encrypted) = (
+                    raw.2.starts_with(ENCRYPT_PREFIX),
+                    raw.6.starts_with(ENCRYPT_PREFIX),
+                    raw.3.as_ref().map(|h| h.starts_with(ENCRYPT_PREFIX)),
+                );
+                let mut entry = self.search_raw_row_to_entry(raw);
+                #[cfg(not(feature = "portable"))]
+                {
+                    let sensitive = has_sensitive_tag(&entry.tags);
+                    if sensitive != content_encrypted || sensitive != preview_encrypted
+                        || html_encrypted.is_some_and(|encrypted| sensitive != encrypted)
+                    {
+                        repairs.push((entry.id, sensitive));
+                    }
+                }
+                // A sensitive data URL can only be identified after decryption.
+                // Drop it here, before the next row, retaining SVG and paths.
+                if for_list && !entry.is_external && entry.content_type == "image"
+                    && starts_with_ci(&entry.content, "data:image/")
+                    && !starts_with_ci(&entry.content, "data:image/svg")
+                {
+                    entry.content = String::new();
+                }
+                history.push(entry);
+            }
+        }
+        #[cfg(not(feature = "portable"))]
+        for (id, encrypt) in repairs {
+            if encrypt {
+                let _ = self.encrypt_entry_with_conn(&conn, id);
+            } else {
+                let _ = self.decrypt_entry_with_conn(&conn, id);
+            }
+        }
+        drop(conn);
+        for entry in history.iter_mut().filter(|e| e.is_external) {
+            let path = entry.content.lines().next().unwrap_or(&entry.content);
+            entry.file_preview_exists = std::path::Path::new(path.strip_prefix("file://").unwrap_or(path)).exists();
+        }
+        Ok(history)
+    }
+}
+
 impl ClipboardRepository for SqliteClipboardRepository {
     fn save(&self, entry: &ClipboardEntry, data_dir: Option<&std::path::Path>) -> Result<i64, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
@@ -1031,112 +1109,7 @@ impl ClipboardRepository for SqliteClipboardRepository {
     }
 
     fn get_history(&self, limit: i32, offset: i32, content_type: Option<&str>) -> Result<Vec<ClipboardEntry>, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let map_row = |row: &rusqlite::Row| {
-            let tags_str: String = row.get(8).unwrap_or_else(|_| "[]".to_string());
-            let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
-            let content_type: String = row.get(1)?;
-            let content_raw: String = row.get(2)?;
-            let html_raw: Option<String> = row.get(3).ok();
-            let preview_raw: String = row.get(6)?;
-            let content = self.maybe_decrypt_text(&content_raw);
-            let preview = self.maybe_decrypt_text(&preview_raw);
-            let html_content = html_raw.as_ref().map(|v| self.maybe_decrypt_text(v));
-
-            Ok((
-                ClipboardEntry {
-                    id: row.get(0)?,
-                    content_type,
-                    content,
-                    html_content,
-                    source_app: row.get(4)?,
-                    timestamp: row.get(5)?,
-                    preview,
-                    is_pinned: row.get::<_, i32>(7)? == 1,
-                    tags,
-                    use_count: row.get(9).unwrap_or(0),
-                    is_external: row.get::<_, i32>(10)? == 1,
-                    pinned_order: row.get(11).unwrap_or(0),
-                    source_app_path: row.get(12).unwrap_or(None),
-                    source_file_path: row.get(13).unwrap_or(None),
-                    file_preview_exists: {
-                        let is_ext = row.get::<_, i32>(10)? == 1;
-                        if is_ext {
-                            let c: String = self.maybe_decrypt_text(&row.get::<_, String>(2)?);
-                            let first_file = c.lines().next().unwrap_or(&c);
-                            let clean_path = if first_file.starts_with("file://") {
-                                first_file.strip_prefix("file://").unwrap_or(first_file)
-                            } else {
-                                first_file
-                            };
-                            std::path::Path::new(clean_path).exists()
-                        } else {
-                            true
-                        }
-                    },
-                },
-                content_raw,
-                preview_raw,
-                html_raw,
-            ))
-        };
-
-        let mut mapped_rows = Vec::new();
-        if let Some(ct) = content_type {
-            let mut stmt = conn.prepare(
-                "SELECT id, content_type, content, html_content, source_app, timestamp, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, source_file_path 
-                 FROM clipboard_history 
-                 WHERE content_type = ? 
-                 ORDER BY is_pinned DESC, pinned_order DESC, timestamp DESC, id DESC 
-                 LIMIT ? OFFSET ?",
-            ).map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map(params![ct, limit, offset], map_row)
-                .map_err(|e| e.to_string())?;
-            for row in rows {
-                mapped_rows.push(row.map_err(|e| e.to_string())?);
-            }
-        } else {
-            let mut stmt = conn.prepare(
-                "SELECT id, content_type, content, html_content, source_app, timestamp, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, source_file_path 
-                 FROM clipboard_history 
-                 ORDER BY is_pinned DESC, pinned_order DESC, timestamp DESC, id DESC 
-                 LIMIT ? OFFSET ?",
-            ).map_err(|e| e.to_string())?;
-            let rows = stmt
-                .query_map([limit, offset], map_row)
-                .map_err(|e| e.to_string())?;
-            for row in rows {
-                mapped_rows.push(row.map_err(|e| e.to_string())?);
-            }
-        }
-
-        let mut history = Vec::new();
-        for (entry, content_raw, preview_raw, html_raw) in mapped_rows {
-            #[cfg(not(feature = "portable"))]
-            {
-                let is_sensitive = has_sensitive_tag(&entry.tags);
-                let content_encrypted = content_raw.starts_with(ENCRYPT_PREFIX);
-                let preview_encrypted = preview_raw.starts_with(ENCRYPT_PREFIX);
-                let html_encrypted = html_raw
-                    .as_ref()
-                    .map(|h| h.starts_with(ENCRYPT_PREFIX))
-                    .unwrap_or(false);
-                let html_needs_encrypt = html_raw
-                    .as_ref()
-                    .map(|h| !h.starts_with(ENCRYPT_PREFIX))
-                    .unwrap_or(false);
-
-                if is_sensitive && (!content_encrypted || !preview_encrypted || html_needs_encrypt) {
-                    let _ = self.encrypt_entry_with_conn(&conn, entry.id);
-                } else if !is_sensitive && (content_encrypted || preview_encrypted || html_encrypted) {
-                    let _ = self.decrypt_entry_with_conn(&conn, entry.id);
-                }
-            }
-
-            history.push(entry);
-        }
-        Ok(history)
+        self.history_page(limit, offset, content_type, false)
     }
 
     fn search(&self, query: &str, limit: i32) -> Result<Vec<ClipboardEntry>, String> {

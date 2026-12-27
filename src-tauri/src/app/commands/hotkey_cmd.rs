@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use crate::app_state::SettingsState;
 use crate::error::{AppResult, AppError};
 use crate::global_state::{GLOBAL_APP_HANDLE, HOTKEY_STRING};
@@ -68,20 +68,31 @@ pub(crate) fn sequential_shortcut(settings: &SettingsState) -> AppResult<Shortcu
 pub(super) fn check_sequential_conflict(settings: &SettingsState, value: &str) -> AppResult<()> {
     if settings.sequential_mode.load(Ordering::Relaxed) {
         let current = settings.sequential_paste_hotkey.lock().unwrap().clone();
-        if normalize_shortcut_string(&current).parse::<Shortcut>().is_ok_and(|key| same_shortcut(value, key)) {
+        let preferred = settings.preferred_sequential_hotkey.lock().unwrap().clone();
+        if [current, preferred].iter().any(|s| normalize_shortcut_string(s)
+            .parse::<Shortcut>().is_ok_and(|key| same_shortcut(value, key))) {
             return Err(AppError::Validation("该快捷键已用于连续粘贴".into()));
         }
     }
     Ok(())
 }
 
+fn binding_error(error: tauri_plugin_global_shortcut::Error) -> AppError {
+    // The plugin erases global-hotkey's AlreadyRegistered variant into a string.
+    // Only this specific OS conflict is recoverable by trying another shortcut.
+    match error {
+        tauri_plugin_global_shortcut::Error::GlobalHotkey(message)
+            if message.starts_with("HotKey already registered:") => AppError::ShortcutInUse,
+        other => AppError::Internal(format!("连续粘贴快捷键注册失败: {other}")),
+    }
+}
+
 fn set_binding(app: &AppHandle, key: Shortcut, register: bool) -> AppResult<()> {
     if register {
         if app.global_shortcut().is_registered(key) {
-            return Err(AppError::Validation("该快捷键已用于其他操作".into()));
+            return Err(AppError::ShortcutInUse);
         }
-        app.global_shortcut().register(key)
-            .map_err(|e| AppError::Internal(format!("连续粘贴快捷键已被占用或不可用: {e}")))
+        app.global_shortcut().register(key).map_err(binding_error)
     } else {
         app.global_shortcut().unregister(key)
             .map_err(|e| AppError::Internal(format!("连续粘贴快捷键注销失败: {e}")))
@@ -136,15 +147,60 @@ pub(super) fn update_sequential_binding(
     switch_binding(old, key, active, |key, on| set_binding(app, key, on), persist)
 }
 
+// Only the default binding may fall back. A key explicitly recorded in
+// settings must either register exactly as requested or keep the old one.
+fn choose_sequential_key(
+    preferred: &str,
+    current: &str,
+    mut try_key: impl FnMut(&str) -> AppResult<()>,
+) -> AppResult<String> {
+    if !preferred.eq_ignore_ascii_case("Alt+V") {
+        try_key(preferred)?;
+        return Ok(preferred.to_owned());
+    }
+    // Keep the same key throughout a session, including after fullscreen.
+    let candidates = ["Alt+V", "Alt+Shift+V", "Ctrl+Alt+V", "Ctrl+Alt+Shift+V"];
+    let current = candidates.iter().copied().find(|s| s.eq_ignore_ascii_case(current));
+    for candidate in current.into_iter().chain(candidates.into_iter().filter(|s| Some(*s) != current)) {
+        match try_key(candidate) {
+            Ok(()) => return Ok(candidate.to_owned()),
+            Err(AppError::ShortcutInUse | AppError::Validation(_)) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(AppError::ShortcutInUse)
+}
+
+pub(super) fn enable_sequential_binding(
+    app: &AppHandle, settings: &SettingsState, persist: impl Fn() -> AppResult<()>,
+) -> AppResult<String> {
+    let preferred = settings.preferred_sequential_hotkey.lock().unwrap().clone();
+    let current = settings.sequential_paste_hotkey.lock().unwrap().clone();
+    choose_sequential_key(&preferred, &current, |candidate| {
+        update_sequential_binding(app, settings, Some(candidate), true, &persist)
+    })
+}
+
 pub(crate) fn sync_sequential_hotkey(app: &AppHandle) -> AppResult<()> {
     let settings = app.state::<SettingsState>();
     if !settings.sequential_mode.load(Ordering::Relaxed) { return Ok(()); }
-    let key = sequential_shortcut(&settings)?;
-    let active = sequential_active(&settings, key);
-    if app.global_shortcut().is_registered(key) != active {
-        set_binding(app, key, active)?;
+    if let Ok(key) = sequential_shortcut(&settings) {
+        let registered = app.global_shortcut().is_registered(key);
+        if !sequential_active(&settings, key) {
+            if registered { set_binding(app, key, false)?; }
+            return Ok(());
+        }
+        if registered { return Ok(()); }
     }
-    Ok(())
+    let bound = enable_sequential_binding(app, &settings, || Ok(()));
+    // Even if no shortcut is available after resume, preserve the queue and
+    // expose that state instead of advertising a key that belongs to another app.
+    let effective = bound.as_ref().cloned().unwrap_or_default();
+    let old = std::mem::replace(&mut *settings.sequential_paste_hotkey.lock().unwrap(), effective.clone());
+    if old != effective {
+        let _ = app.emit("sequential-hotkey-changed", &effective);
+    }
+    bound.map(|_| ())
 }
 
 // RegisterHotKey consumes the keystroke before its callback. Release our
@@ -261,7 +317,47 @@ pub fn test_hotkey_available(app_handle: AppHandle, hotkey: String) -> AppResult
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_sequential, should_register, switch_binding, AppError, Shortcut};
+    use super::{binding_error, choose_sequential_key, parse_sequential, should_register, switch_binding, AppError, Shortcut};
+
+    #[test]
+    fn default_sequence_uses_an_available_key_without_overwriting_the_preference() {
+        let mut tried = Vec::new();
+        let chosen = choose_sequential_key("Alt+V", "Alt+V", |name| {
+            tried.push(name.to_owned());
+            if name == "Alt+V" {
+                Err(binding_error(tauri_plugin_global_shortcut::Error::GlobalHotkey(
+                    "HotKey already registered: HotKey { mods: Modifiers(ALT), key: KeyV, id: 65576 }".into()
+                )))
+            } else { Ok(()) }
+        }).unwrap();
+        assert_eq!(chosen, "Alt+Shift+V");
+        assert_eq!(tried, ["Alt+V", "Alt+Shift+V"]);
+        let resumed = choose_sequential_key("Alt+V", &chosen, |_| Ok(())).unwrap();
+        assert_eq!(resumed, chosen);
+        assert_eq!(choose_sequential_key("Alt+V", "Alt+V", |_| Ok(())).unwrap(), "Alt+V");
+    }
+
+    #[test]
+    fn fallback_skips_reserved_keys_and_stops_on_custom_or_storage_errors() {
+        let result = choose_sequential_key("Alt+V", "", |key| match key {
+            "Alt+V" => Err(AppError::ShortcutInUse),
+            "Alt+Shift+V" => Err(AppError::Validation("already used in app".into())),
+            _ => Ok(()),
+        });
+        assert_eq!(result.unwrap(), "Ctrl+Alt+V");
+        let all_busy = choose_sequential_key("Alt+V", "", |_| Err(AppError::ShortcutInUse));
+        assert!(matches!(all_busy, Err(AppError::ShortcutInUse)));
+        let custom = choose_sequential_key("Ctrl+F8", "", |key| {
+            assert_eq!(key, "Ctrl+F8");
+            Err(AppError::ShortcutInUse)
+        });
+        assert!(matches!(custom, Err(AppError::ShortcutInUse)));
+        let storage = choose_sequential_key("Alt+V", "", |key| {
+            assert_eq!(key, "Alt+V");
+            Err(AppError::Database("readonly".into()))
+        });
+        assert!(matches!(storage, Err(AppError::Database(_))));
+    }
 
     #[test]
     fn sequential_rejects_invalid_reserved_and_equivalent_shortcuts() {

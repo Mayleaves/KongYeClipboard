@@ -29,14 +29,11 @@ import { useAppBootstrap } from "./shared/hooks/useAppBootstrap";
 import { useAppActions } from "./shared/hooks/useAppActions";
 import { useNavigationSync } from "./shared/hooks/useNavigationSync";
 import { useContextMenuBlock } from "./shared/hooks/useContextMenuBlock";
-import { useSettingsPanelReset } from "./shared/hooks/useSettingsPanelReset";
-import { useTagManagerRefresh } from "./shared/hooks/useTagManagerRefresh";
 import { matchesHotkey } from "./shared/hooks/useHotkeyMatching";
 import { usePinnedSort } from "./shared/hooks/usePinnedSort";
 import { useFilteredHistory } from "./shared/hooks/useFilteredHistory";
 import { useKeyboardNavigation } from "./shared/hooks/useKeyboardNavigation";
 import { useListSelectionReset } from "./shared/hooks/useListSelectionReset";
-import { useSearchFetchTrigger } from "./shared/hooks/useSearchFetchTrigger";
 import { useScrollToSelection } from "./shared/hooks/useScrollToSelection";
 import { useClipboardItemRenderer } from "./shared/hooks/useClipboardItemRenderer";
 import { useOverlays } from "./shared/hooks/useOverlays";
@@ -46,6 +43,8 @@ import { StickyManager } from "./features/sticky/StickyManager";
 import { storeRecentThumb } from "./shared/lib/thumbnailCache";
 import type { ClipboardEntry } from "./shared/types";
 import type { VirtualClipboardListHandle } from "./features/clipboard/types";
+
+const EMPTY_HISTORY: ClipboardEntry[] = [];
 
 const insertHistoryItem = (list: ClipboardEntry[], item: ClipboardEntry) => {
   const next = list.slice();
@@ -117,8 +116,6 @@ const App = () => {
     pasteSoundEnabled,
     deduplicate,
     persistent,
-    persistentLimitEnabled,
-    persistentLimit,
     deleteAfterPaste,
     moveToTopAfterPaste,
     captureFiles,
@@ -147,7 +144,6 @@ const App = () => {
     setHistory,
     search,
     setSearch,
-    isComposing,
     setSearchIsFocused,
     showTagFilter,
     setShowTagFilter,
@@ -169,7 +165,6 @@ const App = () => {
     showTagManager,
     setShowTagManager,
     tagManagerEnabled,
-    setCollapsedGroups,
     setIsWindowPinned,
     showSearchBox,
     setShowSearchBox,
@@ -186,7 +181,6 @@ const App = () => {
 
   // Adapters for legacy hooks that expect React.Dispatch<React.SetStateAction<T>>
   const setHistoryAdapter = useCallback((v: any) => setHistory(v), [setHistory]) as any;
-  const setCollapsedGroupsAdapter = useCallback((v: any) => setCollapsedGroups(v), [setCollapsedGroups]) as any;
   const setDefaultAppsAdapter = useCallback((v: any) => setDefaultApps(v), [setDefaultApps]) as any;
   const setRevealedIdsAdapter = useCallback((v: any) => setRevealedIds(v), [setRevealedIds]) as any;
   const setSelectedIndexAdapter = useCallback((v: any) => setSelectedIndex(v), [setSelectedIndex]) as any;
@@ -198,8 +192,8 @@ const App = () => {
   const virtualListRef = useRef<VirtualClipboardListHandle | null>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
   
-  const { fetchHistory, loadMoreHistory } = useHistoryFetch({
-    debouncedSearch
+  const { fetchHistory, loadMoreHistory, historyCurrent, historyPending, historyFailed } = useHistoryFetch({
+    debouncedSearch, showTagManager: effectiveShowTagManager
   });
 
   const t = useCallback((key: string) => {
@@ -231,13 +225,6 @@ const App = () => {
     }
     virtualListRef.current?.scrollToItem(0);
   }, []);
-
-  const toggleGroup = (group: string) => {
-    setCollapsedGroups((prev: Record<string, boolean>) => ({
-      ...prev,
-      [group]: !prev[group],
-    }));
-  };
 
   const hotkeyParts = useMemo(
     () => (hotkey || t('not_set')).split('+'),
@@ -332,7 +319,18 @@ const App = () => {
   });
 
   useEffect(() => {
+    // Prepare the hidden preview after the panel paints. Silent startup
+    // should not create a second WebView while the panel is closed.
+    let warmTimer: number | undefined;
+    const preparePreview = () => {
+      window.clearTimeout(warmTimer);
+      warmTimer = window.setTimeout(() => {
+        void compactPreviewController.prepareForPanel().catch(() => {});
+      }, 150);
+    };
+    preparePreview();
     const unlistenShow = listen("window-shown", () => {
+      preparePreview();
       if (virtualListRef.current?.scrollToTop) {
         virtualListRef.current.scrollToTop();
       } else {
@@ -358,6 +356,7 @@ const App = () => {
     });
 
     return () => {
+      window.clearTimeout(warmTimer);
       unlistenShow.then((off) => off());
       unlistenSearchFocus.then((off) => off());
     };
@@ -455,10 +454,6 @@ const App = () => {
     };
   }, [setHistory]);
 
-  useEffect(() => {
-    fetchHistory();
-  }, [fetchHistory]);
-
   // Restore persisted sticky windows on startup
   useEffect(() => {
     const restore = async () => {
@@ -491,39 +486,31 @@ const App = () => {
     return () => { unlisten.then((u) => u()); };
   }, [fetchStickies]);
 
-  useEffect(() => {
-    if (settingsLoaded) {
-      fetchHistory(true);
-    }
-  }, [settingsLoaded, fetchHistory]);
-
   useToastListener({ pushToast });
 
-  useSettingsPanelReset({ showSettings, setCollapsedGroups: setCollapsedGroupsAdapter });
-
-  useTagManagerRefresh({
-    showTagManager: effectiveShowTagManager,
-    settingsLoaded,
-    persistentLimitEnabled,
-    persistentLimit,
-    fetchHistory
-  });
-
+  const saveErrorText = useRef(t("pref_save_error"));
+  saveErrorText.current = t("pref_save_error");
+  const settingWrites = useRef(new Map<string, Promise<void>>());
   const saveAppSetting = useCallback(async (type: string, path: string) => {
     const key = `app.${type}`;
-    try {
-      if (type === 'compact_mode') localStorage.setItem('winpaste_compact_mode', path);
-    } catch (e) {}
-
-    try {
-      await invoke("save_setting", { key, value: path });
-      // Keep the raw settings snapshot in sync so panels that read app.* keys
-      // (e.g. 默认打开程序) reflect the change immediately.
-      setAppSettings({ ...useSettingsStore.getState().appSettings, [key]: path });
-    } catch (err) {
-      console.error("保存设置失败", err);
-    }
-  }, [setAppSettings]);
+    // Keep rapid changes to one option in order, even if it is changed back.
+    const previous = settingWrites.current.get(key);
+    const write = (async () => {
+      if (previous) await previous;
+      try {
+        await invoke("save_setting", { key, value: path });
+        setAppSettings({ ...useSettingsStore.getState().appSettings, [key]: path });
+        if (type === 'compact_mode') {
+          try { localStorage.setItem('winpaste_compact_mode', path); } catch {}
+        }
+      } catch {
+        pushToast(saveErrorText.current, 4500);
+      }
+    })();
+    settingWrites.current.set(key, write);
+    await write;
+    if (settingWrites.current.get(key) === write) settingWrites.current.delete(key);
+  }, [setAppSettings, pushToast]);
 
   useSettingsSync({
     settingsLoaded,
@@ -603,7 +590,7 @@ const App = () => {
   });
 
   const filteredHistory = useFilteredHistory({
-    history,
+    history: historyCurrent ? history : EMPTY_HISTORY,
     debouncedSearch,
     search,
     typeFilter
@@ -631,7 +618,6 @@ const App = () => {
 
   useListSelectionReset({ filteredHistory: navigationHistory, selectedIndex: Math.max(0, selectedIndex - pinnedCount), setSelectedIndex: setSelectedIndexAdapterVirtual });
 
-  useSearchFetchTrigger({ debouncedSearch, isComposing, typeFilter, fetchHistory });
 
   useScrollToSelection({
     filteredHistory: navigationHistory,
@@ -685,7 +671,6 @@ const App = () => {
     updateSearchHotkey,
     saveAppSetting,
     handleResetSettings,
-    toggleGroup,
     state: {
       ...settingsState,
       ...historyState,
@@ -693,7 +678,6 @@ const App = () => {
       setSequentialModeState: updateSequentialMode,
       onToggleSticky: (enabled: boolean) => {
         settingsState.setStickyEnabled(enabled);
-        invoke("save_setting", { key: "app.sticky_enabled", value: String(enabled) });
       },
     } as any
   });
@@ -715,6 +699,9 @@ const App = () => {
         onWheel={handleMainWheel}
       >
         <AppMainContent
+          historyPending={historyPending}
+          historyFailed={historyFailed}
+          retryHistory={() => void fetchHistory(true)}
           t={t}
           settingsPanelProps={settingsPanelProps}
           filteredHistory={filteredHistory}

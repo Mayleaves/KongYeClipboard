@@ -1,18 +1,13 @@
-import type { ComponentType, ReactNode, CSSProperties } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import type { ComponentType, CSSProperties } from "react";
 import type { Locale } from "../../../../shared/types";
-
-interface LabelWithHintProps {
-    label: string;
-    hint?: string | ReactNode;
-    hintKey: string;
-}
+import { getTagColor } from "../../../../shared/lib/utils";
+import ClipboardItemHeader from "../../../clipboard/components/ClipboardItemHeader";
+import { caption } from "../settingsCatalog";
+import { SettingRange, SettingSwitch } from "./GeneralSettingsGroup";
 
 interface AppearanceSettingsGroupProps {
     t: (key: string) => string;
-    collapsed: boolean;
-    onToggle: () => void;
-    LabelWithHint: ComponentType<LabelWithHintProps>;
+    LabelWithHint: ComponentType<{ hintKey: string }>;
     language: Locale;
     setLanguage: (val: Locale) => void;
     showAppBorder: boolean;
@@ -32,239 +27,122 @@ interface AppearanceSettingsGroupProps {
     saveAppSetting: (key: string, val: string) => void;
 }
 
-const clampProgress = (value: number, min: number, max: number) => {
-    if (max <= min) return "0%";
-    const pct = ((value - min) / (max - min)) * 100;
-    return `${Math.min(100, Math.max(0, pct))}%`;
-};
-
-const buildRangeStyle = (value: number, min: number, max: number) =>
-    ({
-        width: '100%',
-        cursor: 'pointer',
-        accentColor: 'var(--accent-color)',
-        "--range-progress": clampProgress(value, min, max)
-    }) as CSSProperties;
+// A made-up notes app. The example never requests a real entry or an app icon.
+const notesIcon = "data:image/svg+xml," + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#1472cb"/><path stroke="white" stroke-width="1.5" d="M3 5h10M3 8h10M3 11h6"/></svg>'
+);
 
 const AppearanceSettingsGroup = ({
-    t,
-    collapsed,
-    onToggle,
-    LabelWithHint,
-    language,
-    setLanguage,
-    showAppBorder,
-    setShowAppBorder,
-    colorMode,
-    setColorMode,
-    showSourceAppIcon,
-    setShowSourceAppIcon,
-    vibrancyEnabled,
-    setVibrancyEnabled,
-    compactMode,
-    setCompactMode,
-    clipboardItemFontSize,
-    setClipboardItemFontSize,
-    clipboardTagFontSize,
-    setClipboardTagFontSize,
+    t, LabelWithHint, language, setLanguage, showAppBorder, setShowAppBorder,
+    colorMode, setColorMode, showSourceAppIcon, setShowSourceAppIcon,
+    vibrancyEnabled, setVibrancyEnabled, compactMode, setCompactMode,
+    clipboardItemFontSize, setClipboardItemFontSize, clipboardTagFontSize, setClipboardTagFontSize,
     saveAppSetting
 }: AppearanceSettingsGroupProps) => {
+    const tag = caption(["日程", "行程", "Plans"], language);
+
     return (
-    <div className={`settings-group ${collapsed ? 'collapsed' : ''}`}>
-        <div className="group-header" onClick={onToggle}>
-            <h3 style={{ margin: 0 }}>{t('appearance_settings')}</h3>
-            {collapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
-        </div>
-        {!collapsed && (
-            <div className="group-content">
-                <div className="setting-item column no-border">
-                    <div className="item-label-group" style={{ marginBottom: '8px' }}>
-                        <span className="item-label">{t('color_mode')}</span>
-                    </div>
-                    <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
-                        {[
-                            { id: 'light', name: t('light_mode') },
-                            { id: 'dark', name: t('dark_mode') },
-                            { id: 'system', name: t('system_mode') }
-                        ].map(mode => (
-                            <button
-                                key={mode.id}
-                                onClick={() => {
-                                    setColorMode(mode.id as 'dark' | 'light' | 'system');
-                                    saveAppSetting('color_mode', mode.id);
-                                }}
-                                className={`btn-icon ${colorMode === mode.id ? 'active' : ''}`}
-                                style={{ flex: 1, height: '36px', fontSize: '12px', fontWeight: 'bold' }}
-                            >
-                                {mode.name}
-                            </button>
-                        ))}
-                    </div>
-                </div>
-
-                <div className="setting-item column no-border">
-                    <div className="item-label-group" style={{ marginBottom: '8px' }}>
-                        <span className="item-label">{t('language')}</span>
-                    </div>
-                    <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
-                        {[
-                            { id: 'zh', name: '简体' },
-                            { id: 'tw', name: '繁體' },
-                            { id: 'en', name: 'English' }
-                        ].map(lang => (
-                            <button
-                                key={lang.id}
-                                onClick={() => {
-                                    setLanguage(lang.id as Locale);
-                                    saveAppSetting('language', lang.id);
-                                }}
-                                className={`btn-icon ${language === lang.id ? 'active' : ''}`}
-                                style={{ flex: 1, height: '36px', fontSize: '12px', fontWeight: 'bold' }}
-                            >
-                                {lang.name}
-                            </button>
-                        ))}
-                    </div>
-                </div>
-
-                <div className="setting-item">
-                    <LabelWithHint
-                        label={t('vibrancy_enabled') || '系统毛玻璃特效'}
-                        hint={t('vibrancy_enabled_hint') || '开启后应用 Mica (Win11) 或 Legacy Blur (Win10) 材质。关闭后恢复纯色背景。'}
-                        hintKey="vibrancy_enabled"
-                    />
-                    <label className="switch">
-                        <input
-                            className="cb"
-                            type="checkbox"
-                            checked={vibrancyEnabled}
-                            onChange={(e) => {
-                                const val = e.target.checked;
-                                setVibrancyEnabled(val);
-                                saveAppSetting('vibrancy_enabled', String(val));
-                            }}
-                        />
-                        <div className="toggle"><div className="left" /><div className="right" /></div>
-                    </label>
-                </div>
-
-                <div className="setting-item">
-                    <LabelWithHint
-                        label={t('show_app_border') || '显示应用边框'}
-                        hint={t('show_app_border_hint') || '关闭后隐藏主窗口边框和阴影'}
-                        hintKey="show_app_border"
-                    />
-                    <label className="switch">
-                        <input
-                            className="cb"
-                            type="checkbox"
-                            checked={showAppBorder}
-                            onChange={(e) => {
-                                const val = e.target.checked;
-                                setShowAppBorder(val);
-                                saveAppSetting('show_app_border', String(val));
-                            }}
-                        />
-                        <div className="toggle"><div className="left" /><div className="right" /></div>
-                    </label>
-                </div>
-
-                <div className="setting-item">
-                    <LabelWithHint
-                        label={t('show_source_app_icon') || '显示来源应用图标'}
-                        hint={t('show_source_app_icon_hint') || '关闭后不显示来源应用图标，改为显示剪贴板条目类型图标'}
-                        hintKey="show_source_app_icon"
-                    />
-                    <label className="switch">
-                        <input
-                            className="cb"
-                            type="checkbox"
-                            checked={showSourceAppIcon}
-                            onChange={(e) => {
-                                const val = e.target.checked;
-                                setShowSourceAppIcon(val);
-                                saveAppSetting('show_source_app_icon', String(val));
-                            }}
-                        />
-                        <div className="toggle"><div className="left" /><div className="right" /></div>
-                    </label>
-                </div>
-
-                <div className="setting-item">
-                    <LabelWithHint
-                        label={t('compact_mode') || 'Compact Mode'}
-                        hint={t('compact_mode_hint') || 'When enabled, clipboard list displays more densely with more entries visible. Hover to preview.'}
-                        hintKey="compact_mode"
-                    />
-                    <label className="switch">
-                        <input
-                            className="cb"
-                            type="checkbox"
-                            checked={compactMode}
-                            onChange={(e) => {
-                                const val = e.target.checked;
-                                setCompactMode(val);
-                                saveAppSetting('compact_mode', String(val));
-                            }}
-                        />
-                        <div className="toggle"><div className="left" /><div className="right" /></div>
-                    </label>
-                </div>
-
-                <div className="setting-item column">
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                        <LabelWithHint
-                            label={t('clipboard_item_font_size') || '条目字体大小'}
-                            hint={t('clipboard_item_font_size_hint') || '调整剪贴板首页条目内容的字体大小'}
-                            hintKey="clipboard_item_font_size"
-                        />
-                        <span className="hint" style={{ fontSize: '10px', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-                            {clipboardItemFontSize}px
-                        </span>
-                    </div>
-                    <input
-                        type="range"
-                        min="11"
-                        max="18"
-                        step="1"
-                        value={clipboardItemFontSize}
-                        onChange={(e) => {
-                            const val = parseInt(e.target.value);
-                            setClipboardItemFontSize(val);
-                            saveAppSetting('clipboard_item_font_size', String(val));
-                        }}
-                        style={buildRangeStyle(clipboardItemFontSize, 11, 18)}
-                    />
-                </div>
-
-                <div className="setting-item column">
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                        <LabelWithHint
-                            label={t('clipboard_tag_font_size') || '标签字体大小'}
-                            hint={t('clipboard_tag_font_size_hint') || '调整剪贴板条目标签的字体大小'}
-                            hintKey="clipboard_tag_font_size"
-                        />
-                        <span className="hint" style={{ fontSize: '10px', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-                            {clipboardTagFontSize}px
-                        </span>
-                    </div>
-                    <input
-                        type="range"
-                        min="8"
-                        max="14"
-                        step="1"
-                        value={clipboardTagFontSize}
-                        onChange={(e) => {
-                            const val = parseInt(e.target.value);
-                            setClipboardTagFontSize(val);
-                            saveAppSetting('clipboard_tag_font_size', String(val));
-                        }}
-                        style={buildRangeStyle(clipboardTagFontSize, 8, 14)}
-                    />
+        <>
+            <h3 className="settings-subtitle">
+                {caption(["语言与窗口", "語言與視窗", "Language and window"], language)}
+            </h3>
+            <div className="setting-item column" data-setting="color_mode">
+                <LabelWithHint hintKey="color_mode" />
+                <div className="settings-choices" role="group" aria-labelledby="setting-title-color_mode"
+                    aria-describedby="setting-help-color_mode">
+                    {(["light", "dark", "system"] as const).map(mode => (
+                        <button type="button" key={mode} aria-pressed={colorMode === mode}
+                            className={`btn-icon${colorMode === mode ? " active" : ""}`}
+                            onClick={() => {
+                                setColorMode(mode);
+                            }}>
+                            {t(`${mode}_mode`)}
+                        </button>
+                    ))}
                 </div>
             </div>
-        )}
-    </div>
+            <div className="setting-item column" data-setting="language">
+                <LabelWithHint hintKey="language" />
+                <div className="settings-choices" role="group" aria-labelledby="setting-title-language"
+                    aria-describedby="setting-help-language">
+                    {([["zh", "简体中文"], ["tw", "繁體中文"], ["en", "English"]] as const).map(([value, name]) => (
+                        <button type="button" key={value} aria-pressed={language === value}
+                            className={`btn-icon${language === value ? " active" : ""}`}
+                            onClick={() => {
+                                setLanguage(value);
+                                saveAppSetting("language", value);
+                            }}>
+                            {name}
+                        </button>
+                    ))}
+                </div>
+            </div>
+            <div className="setting-item" data-setting="vibrancy_enabled">
+                <LabelWithHint hintKey="vibrancy_enabled" />
+                <SettingSwitch hintKey="vibrancy_enabled" checked={vibrancyEnabled}
+                    onChange={enabled => {
+                        setVibrancyEnabled(enabled);
+                    }} />
+            </div>
+            <div className="setting-item" data-setting="show_app_border">
+                <LabelWithHint hintKey="show_app_border" />
+                <SettingSwitch hintKey="show_app_border" checked={showAppBorder}
+                    onChange={enabled => {
+                        setShowAppBorder(enabled);
+                        saveAppSetting("show_app_border", String(enabled));
+                    }} />
+            </div>
+
+            <h3 className="settings-subtitle">
+                {caption(["列表效果预览", "清單效果預覽", "List preview"], language)}
+            </h3>
+            <div className={`history-item settings-card-preview${compactMode ? " compact" : ""}`}
+                style={{
+                    "--clipboard-item-font-size": `${clipboardItemFontSize}px`,
+                    "--clipboard-tag-font-size": `${clipboardTagFontSize}px`,
+                    height: "auto", pointerEvents: "none"
+                } as CSSProperties}>
+                <ClipboardItemHeader sourceApp="Notes.exe" contentType="text"
+                    sourceAppIcon={showSourceAppIcon ? notesIcon : null} />
+                <div className="content-preview">
+                    {caption(["周六下午三点，在图书馆门口见。", "週六下午三點，在圖書館門口見。",
+                        "Meet at the library entrance at 3 pm on Saturday."], language)}
+                </div>
+                <div className="item-footer">
+                    <div className="item-tags-container">
+                        <span className="tag-chip" style={{ background: getTagColor(tag) }}>{tag}</span>
+                    </div>
+                </div>
+            </div>
+            <div className="setting-item" data-setting="show_source_app_icon">
+                <LabelWithHint hintKey="show_source_app_icon" />
+                <SettingSwitch hintKey="show_source_app_icon" checked={showSourceAppIcon}
+                    onChange={enabled => {
+                        setShowSourceAppIcon(enabled);
+                        saveAppSetting("show_source_app_icon", String(enabled));
+                    }} />
+            </div>
+            <div className="setting-item" data-setting="compact_mode">
+                <LabelWithHint hintKey="compact_mode" />
+                <SettingSwitch hintKey="compact_mode" checked={compactMode}
+                    onChange={enabled => {
+                        setCompactMode(enabled);
+                        saveAppSetting("compact_mode", String(enabled));
+                    }} />
+            </div>
+            <SettingRange hintKey="clipboard_item_font_size" LabelWithHint={LabelWithHint}
+                value={clipboardItemFontSize} min={11} max={18} unit="px"
+                onChange={size => {
+                    setClipboardItemFontSize(size);
+                    saveAppSetting("clipboard_item_font_size", String(size));
+                }} />
+            <SettingRange hintKey="clipboard_tag_font_size" LabelWithHint={LabelWithHint}
+                value={clipboardTagFontSize} min={8} max={14} unit="px"
+                onChange={size => {
+                    setClipboardTagFontSize(size);
+                    saveAppSetting("clipboard_tag_font_size", String(size));
+                }} />
+        </>
     );
 };
 
