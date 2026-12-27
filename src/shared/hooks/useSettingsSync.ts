@@ -1,11 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import { invoke } from "@tauri-apps/api/core";
 
 interface UseSettingsSyncOptions {
   settingsLoaded: boolean;
   deduplicate: boolean;
-  saveAppSetting: (type: string, path: string) => Promise<void>;
+  saveAppSetting: (type: string, path: string) => Promise<boolean>;
   captureFiles: boolean;
   captureRichText: boolean;
   persistent: boolean;
@@ -33,56 +32,38 @@ export const useSettingsSync = ({
   setSelectedIndex,
   colorMode
 }: UseSettingsSyncOptions) => {
+  // Loading a profile must not persist legacy fallbacks or overwrite a reset.
+  const previous = useRef<Record<string, string> | null>(null);
   useEffect(() => {
-    if (!settingsLoaded) return;
-    invoke("set_deduplication", { enabled: deduplicate }).catch(console.error);
-    saveAppSetting('deduplicate', deduplicate.toString());
-  }, [deduplicate, settingsLoaded, saveAppSetting]);
+    if (!settingsLoaded) {
+      previous.current = null;
+      return;
+    }
+    const current = {
+      deduplicate: String(deduplicate),
+      capture_files: String(captureFiles),
+      capture_rich_text: String(captureRichText),
+      persistent: String(persistent),
+      sound_volume: String(soundVolume),
+      vibrancy_enabled: String(vibrancyEnabled),
+      color_mode: colorMode,
+      sticky_enabled: String(stickyEnabled),
+      arrow_key_selection: String(arrowKeySelection)
+    };
+    const last = previous.current;
+    previous.current = current;
+    if (!last) return;
+    for (const [key, value] of Object.entries(current)) {
+      if (value !== last[key]) void saveAppSetting(key, value);
+    }
+  }, [settingsLoaded, deduplicate, captureFiles, captureRichText, persistent,
+    soundVolume, vibrancyEnabled, colorMode, stickyEnabled, arrowKeySelection, saveAppSetting]);
 
   useEffect(() => {
     if (!settingsLoaded) return;
-    invoke("set_capture_files", { enabled: captureFiles }).catch(console.error);
-    saveAppSetting('capture_files', captureFiles.toString());
-  }, [captureFiles, settingsLoaded, saveAppSetting]);
-
-  useEffect(() => {
-    if (!settingsLoaded) return;
-    invoke("set_capture_rich_text", { enabled: captureRichText }).catch(console.error);
-    saveAppSetting('capture_rich_text', captureRichText.toString());
-  }, [captureRichText, settingsLoaded, saveAppSetting]);
-
-  useEffect(() => {
-    if (!settingsLoaded) return;
-    invoke("set_persistence", { enabled: persistent }).catch(console.error);
-    saveAppSetting('persistent', persistent.toString());
-  }, [persistent, settingsLoaded, saveAppSetting]);
-
-  useEffect(() => {
-    if (!settingsLoaded) return;
-    saveAppSetting('sound_volume', soundVolume.toString());
-  }, [soundVolume, settingsLoaded, saveAppSetting]);
-
-  useEffect(() => {
-    if (!settingsLoaded) return;
-    saveAppSetting('vibrancy_enabled', vibrancyEnabled.toString());
-  }, [vibrancyEnabled, settingsLoaded, saveAppSetting]);
-
-  useEffect(() => {
-    if (!settingsLoaded) return;
-    saveAppSetting('color_mode', colorMode);
-  }, [colorMode, settingsLoaded, saveAppSetting]);
-
-  useEffect(() => {
-    if (!settingsLoaded) return;
-    saveAppSetting('sticky_enabled', stickyEnabled.toString());
-  }, [stickyEnabled, settingsLoaded, saveAppSetting]);
-
-  useEffect(() => {
-    if (!settingsLoaded) return;
-    saveAppSetting('arrow_key_selection', arrowKeySelection.toString());
     if (!arrowKeySelection) {
       setIsKeyboardMode(false);
       setSelectedIndex(0);
     }
-  }, [arrowKeySelection, settingsLoaded, saveAppSetting, setIsKeyboardMode, setSelectedIndex]);
+  }, [arrowKeySelection, settingsLoaded, setIsKeyboardMode, setSelectedIndex]);
 };

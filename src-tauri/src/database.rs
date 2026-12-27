@@ -82,7 +82,12 @@ pub fn calc_image_hash(base64_data: &str) -> Option<i64> {
     Some(hasher.finish() as i64)
 }
 
-pub fn init_db(path: &str) -> Result<Connection> {
+#[cfg(test)]
+fn init_db(path: &str) -> Result<Connection> {
+    open_database(path).map(|(conn, _)| conn)
+}
+
+pub fn open_database(path: &str) -> Result<(Connection, bool)> {
     let conn = Connection::open(path)?;
     
     // Performance and space pragmas
@@ -92,13 +97,22 @@ pub fn init_db(path: &str) -> Result<Connection> {
         PRAGMA auto_vacuum = FULL;
     ")?;
     
-    // Run migrations
+    // Migration 10 seeds a sticky setting, so inspect the schema before migrating.
+    let fresh: bool = conn.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings')",
+        [],
+        |row| row.get(0),
+    )?;
     crate::infrastructure::repository::migrations::run_migrations(&conn)?;
-
-    // Initialize default settings
-    seed_defaults(&conn)?;
-
-    Ok(conn)
+    let tx = conn.unchecked_transaction()?;
+    if fresh {
+        seed_defaults(&tx)?;
+    } else {
+        insert_missing(&tx, LEGACY_DEFAULTS)?;
+        insert_missing(&tx, COMMON_DEFAULTS)?;
+    }
+    tx.commit()?;
+    Ok((conn, fresh))
 }
 
 pub fn save_image_to_file(data_url: &str, data_dir: &std::path::Path) -> Option<String> {
@@ -134,231 +148,118 @@ pub fn save_image_to_file(data_url: &str, data_dir: &std::path::Path) -> Option<
     Some(file_path.to_string_lossy().to_string())
 }
 
-pub fn seed_defaults(conn: &Connection) -> Result<()> {
-    // App settings
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.theme', 'fluent')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.color_mode', 'dark')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.show_app_border', 'true')",
-        [],
-    );
-    conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.persistent', 'true')",
-        [],
-    )?;
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.capture_files', 'false')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.clean_link_tracking', 'true'), ('app.merge_pdf_lines', 'true')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.capture_rich_text', 'false')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.rich_text_snapshot_preview', 'false')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.deduplicate', 'true')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.silent_start', 'true')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.delete_after_paste', 'false')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.move_to_top_after_paste', 'true')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.privacy_protection', 'true')",
-        [],
-    );
-    let _ = conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('app.privacy_protection_kinds', 'phone,idcard,email,secret')", []);
-    let _ = conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('app.privacy_protection_custom_rules', '')", []);
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.use_win_v_shortcut', 'false')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.disable_hotkeys_fullscreen', 'false')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.sequential_mode', 'false')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.sequential_hotkey', 'Alt+V')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.rich_paste_hotkey', 'Ctrl+Shift+Z')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.search_hotkey', '')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.sticky_enabled', 'false')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.sound_enabled', 'false')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.sound_paste_enabled', 'true')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.hide_tray_icon', 'false')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.lightweight_mode', 'false')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.edge_docking', 'false')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.follow_mouse', 'true')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.arrow_key_selection', 'true')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.window_pinned', 'false')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.hotkey', 'Alt+C')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.autostart', 'true')",
-        [],
-    );
-    let _ = conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('app.win_clipboard_disabled', 'false')", []);
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.custom_background', '')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.surface_opacity', '50')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.notice_v028_shown', 'true')",
-        [],
-    );
+const COMMON_DEFAULTS: &[(&str, &str)] = &[
+    ("app.theme", "fluent"),
+    ("app.persistent", "true"),
+    ("app.clean_link_tracking", "true"),
+    ("app.merge_pdf_lines", "true"),
+    ("app.deduplicate", "true"),
+    ("app.silent_start", "true"),
+    ("app.delete_after_paste", "false"),
+    ("app.move_to_top_after_paste", "true"),
+    ("app.privacy_protection_kinds", "phone,idcard,email,secret"),
+    ("app.privacy_protection_custom_rules", ""),
+    ("app.sequential_mode", "false"),
+    ("app.sequential_hotkey", "Alt+V"),
+    ("app.rich_paste_hotkey", "Ctrl+Shift+Z"),
+    ("app.search_hotkey", ""),
+    ("app.sound_paste_enabled", "true"),
+    ("app.hide_tray_icon", "false"),
+    ("app.lightweight_mode", "false"),
+    ("app.edge_docking", "false"),
+    ("app.follow_mouse", "true"),
+    ("app.arrow_key_selection", "true"),
+    ("app.window_pinned", "false"),
+    ("app.autostart", "true"),
+    ("app.win_clipboard_disabled", "false"),
+    ("app.custom_background", ""),
+    ("app.surface_opacity", "50"),
+    ("app.notice_v028_shown", "true"),
+    ("cloud_sync_enabled", "false"),
+    ("cloud_sync_auto", "true"),
+    ("cloud_sync_provider", "webdav"),
+    ("cloud_sync_server", ""),
+    ("cloud_sync_api_key", ""),
+    ("cloud_sync_interval_sec", "120"),
+    ("cloud_sync_snapshot_interval_min", "720"),
+    ("cloud_sync_cursor", "0"),
+    ("cloud_sync_settings_applied_at", "0"),
+    ("cloud_sync_webdav_url", ""),
+    ("cloud_sync_webdav_username", ""),
+    ("cloud_sync_webdav_password", ""),
+    ("cloud_sync_webdav_base_path", "KongYeClipboard-sync"),
+    ("cloud_sync_webdav_local_seq", "0"),
+    ("cloud_sync_webdav_op_cursor_map", "{}"),
+    ("cloud_sync_webdav_last_snapshot_push_at", "0"),
+    ("cloud_sync_webdav_last_snapshot_pull_at", "0"),
+    ("app.paste_method", "shift_insert"),
+    ("app.persistent_limit_enabled", "true"),
+];
 
-    // Cloud sync settings
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_enabled', 'false')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_auto', 'true')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_provider', 'webdav')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_server', '')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_api_key', '')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_interval_sec', '120')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_snapshot_interval_min', '720')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_cursor', '0')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_settings_applied_at', '0')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_webdav_url', '')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_webdav_username', '')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_webdav_password', '')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_webdav_base_path', 'winpaste-sync')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_webdav_local_seq', '0')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_webdav_op_cursor_map', '{}')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_webdav_last_snapshot_push_at', '0')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_sync_webdav_last_snapshot_pull_at', '0')",
-        [],
-    );
+// Existing databases keep their previous fallbacks. In particular, leave
+// missing display preferences absent so local panel preferences still apply.
+const LEGACY_DEFAULTS: &[(&str, &str)] = &[
+    ("app.color_mode", "dark"),
+    ("app.capture_files", "false"),
+    ("app.capture_rich_text", "false"),
+    ("app.rich_text_snapshot_preview", "false"),
+    ("app.privacy_protection", "true"),
+    ("app.use_win_v_shortcut", "false"),
+    ("app.disable_hotkeys_fullscreen", "false"),
+    ("app.sticky_enabled", "false"),
+    ("app.sound_enabled", "false"),
+    ("app.hotkey", "Alt+C"),
+    ("app.persistent_limit", "500"),
+];
 
-    // Paste method setting: "shift_insert" (default) or "ctrl_v"
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.paste_method', 'shift_insert')",
-        [],
-    );
+const INSTALL_DEFAULTS: &[(&str, &str)] = &[
+    ("app.color_mode", "system"),
+    ("app.capture_files", "true"),
+    ("app.capture_rich_text", "true"),
+    ("app.rich_text_snapshot_preview", "true"),
+    ("app.privacy_protection", "false"),
+    ("app.use_win_v_shortcut", "true"),
+    ("app.disable_hotkeys_fullscreen", "true"),
+    ("app.sticky_enabled", "true"),
+    ("app.sound_enabled", "true"),
+    ("app.hotkey", "Win+V"),
+    ("app.persistent_limit", "1000"),
+    ("app.pinned_collapsed", "true"),
+    ("app.quick_paste_enabled", "false"),
+    ("app.vibrancy_enabled", "false"),
+    ("app.window_shadow_enabled", "true"),
+    ("app.compact_mode", "false"),
+];
 
-    // Storage limit settings
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.persistent_limit_enabled', 'true')",
-        [],
-    );
-    let _ = conn.execute(
-        "INSERT OR IGNORE INTO settings (key, value) VALUES ('app.persistent_limit', '500')",
-        [],
-    );
-
+fn insert_missing(conn: &Connection, defaults: &[(&str, &str)]) -> Result<()> {
+    let mut stmt = conn.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)")?;
+    for &(key, value) in defaults {
+        stmt.execute([key, value])?;
+    }
     Ok(())
+}
+
+// Only used inside a transaction on a new database or an explicit reset.
+// Replace the old sticky preference added by the schema migration.
+fn seed_defaults(conn: &Connection) -> Result<()> {
+    insert_missing(conn, COMMON_DEFAULTS)?;
+    let mut stmt = conn.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")?;
+    for &(key, value) in INSTALL_DEFAULTS {
+        stmt.execute([key, value])?;
+    }
+    #[cfg(all(windows, not(test)))]
+    for (key, path) in crate::infrastructure::windows_api::apps::preferred_viewers() {
+        stmt.execute([key, path.as_str()])?;
+    }
+    Ok(())
+}
+
+pub fn reset_preferences(conn: &Connection, anon_id: &str) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM settings", [])?;
+    seed_defaults(&tx)?;
+    tx.execute("INSERT INTO settings (key, value) VALUES ('app.anon_id', ?)", [anon_id])?;
+    tx.commit()
 }
 
 #[cfg(test)]
@@ -366,6 +267,77 @@ mod tests {
     use super::*;
     use crate::infrastructure::repository::clipboard_repo::{SqliteClipboardRepository, ClipboardRepository};
     use crate::infrastructure::repository::settings_repo::{SqliteSettingsRepository, SettingsRepository};
+
+    #[test]
+    fn fresh_install_and_reset_use_same_preferences_and_keep_history() {
+        let (conn, fresh) = open_database(":memory:").unwrap();
+        assert!(fresh);
+        let snapshot = || {
+            conn.prepare("SELECT key, value FROM settings WHERE key != 'app.anon_id' ORDER BY key")
+                .unwrap().query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .unwrap().collect::<Result<std::collections::BTreeMap<_, _>>>().unwrap()
+        };
+        let original = snapshot();
+        for (key, value) in [
+            ("hotkey", "Win+V"), ("use_win_v_shortcut", "true"), ("persistent_limit", "1000"),
+            ("capture_files", "true"), ("capture_rich_text", "true"), ("sticky_enabled", "true"),
+            ("quick_paste_enabled", "false"), ("rich_text_snapshot_preview", "true"),
+            ("privacy_protection", "false"), ("disable_hotkeys_fullscreen", "true"),
+            ("sound_enabled", "true"), ("pinned_collapsed", "true"), ("color_mode", "system"),
+            ("vibrancy_enabled", "false"), ("window_shadow_enabled", "true"),
+            ("compact_mode", "false"), ("sequential_mode", "false"), ("autostart", "true"),
+        ] {
+            assert_eq!(original[&format!("app.{key}")], value, "{key}");
+        }
+        conn.execute_batch("
+            INSERT INTO clipboard_history (content_type, content, source_app, timestamp, preview)
+            VALUES ('text','sample','test',0,'sample');
+            UPDATE settings SET value = 'custom';
+            INSERT INTO settings VALUES ('app.language','en');
+        ").unwrap();
+        reset_preferences(&conn, "test").unwrap();
+        assert_eq!(snapshot(), original);
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM clipboard_history", [], |r| r.get::<_, i32>(0)).unwrap(), 1);
+    }
+
+    #[test]
+    fn failed_reset_rolls_back_all_preferences() {
+        let conn = init_db(":memory:").unwrap();
+        conn.execute_batch("
+            UPDATE settings SET value='Alt+X' WHERE key='app.hotkey';
+            CREATE TRIGGER deny_reset BEFORE INSERT ON settings WHEN NEW.key = 'app.hotkey'
+            BEGIN SELECT RAISE(ABORT, 'test'); END;
+        ").unwrap();
+        assert!(reset_preferences(&conn, "test").is_err());
+        assert_eq!(SqliteSettingsRepository::get_raw(&conn, "app.hotkey").unwrap().as_deref(), Some("Alt+X"));
+    }
+
+    #[test]
+    fn upgrades_preserve_custom_settings_and_legacy_fallbacks() {
+        let path = restart_test_path("legacy_preferences");
+        {
+            let conn = init_db(&path).unwrap();
+            conn.execute_batch("
+                DELETE FROM settings;
+                INSERT INTO settings VALUES ('app.hotkey','Alt+X'), ('app.persistent_limit','730'),
+                    ('app.capture_files','true'), ('app.code','custom'), ('app.autostart','false');
+            ").unwrap();
+        }
+        let (conn, fresh) = open_database(&path).unwrap();
+        assert!(!fresh);
+        for (key, val) in [
+            ("hotkey", "Alt+X"), ("code", "custom"), ("persistent_limit", "730"),
+            ("autostart", "false"), ("capture_files", "true"), ("use_win_v_shortcut", "false"),
+            ("privacy_protection", "true"), ("sticky_enabled", "false"), ("color_mode", "dark"),
+        ] {
+            assert_eq!(SqliteSettingsRepository::get_raw(&conn, &format!("app.{key}")).unwrap().as_deref(), Some(val));
+        }
+        for key in ["compact_mode", "vibrancy_enabled", "quick_paste_enabled", "window_shadow_enabled", "video"] {
+            assert_eq!(SqliteSettingsRepository::get_raw(&conn, &format!("app.{key}")).unwrap(), None);
+        }
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
 
     // 辅助函数：创建一个内存中的临时测试数据库
     fn setup_test_db() -> Connection {
@@ -501,7 +473,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let data_dir = std::env::temp_dir().join(format!("winpaste_db_test_{}_{}", std::process::id(), nanos));
+        let data_dir = std::env::temp_dir().join(format!("KongYeClipboard_db_test_{}_{}", std::process::id(), nanos));
 
         let id = repo.save(&entry, Some(&data_dir)).expect("保存失败");
         assert!(id > 0);
@@ -770,7 +742,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "winpaste_ro_search_{}_{}",
+            "KongYeClipboard_ro_search_{}_{}",
             std::process::id(),
             nanos
         ));
@@ -785,7 +757,7 @@ mod tests {
             content_type: "text".to_string(),
             content: "read only connection sentinel 只读连接搜索".to_string(),
             html_content: None,
-            source_app: "WinPaste".to_string(),
+            source_app: "KongYeClipboard".to_string(),
             source_app_path: None,
             source_file_path: None,
             timestamp: 123456792,
@@ -819,7 +791,7 @@ mod tests {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir()
-            .join(format!("winpaste_{name}_{}_{nanos}.db", std::process::id()))
+            .join(format!("KongYeClipboard_{name}_{}_{nanos}.db", std::process::id()))
             .to_string_lossy().into_owned()
     }
 

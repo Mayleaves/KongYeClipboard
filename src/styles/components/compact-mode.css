@@ -108,21 +108,17 @@
 
 /* Tags Overlay - hidden until hover for cleaner default look */
 .history-item.compact .item-tags-container {
-    position: absolute;
-    bottom: 2px;
-    left: 8px;
-    right: auto;
+    position: relative;
     margin: 0 !important;
     z-index: 5;
     opacity: 0;
-    max-width: calc(100% - 140px);
     flex-wrap: nowrap !important;
     overflow: hidden;
     justify-content: flex-start;
     transition: opacity 0.2s ease;
 }
 
-.history-item.compact:is(:has(.drag-handle), .batch-mode.pinned) .item-tags-container {
+.history-item.compact:is(:has(.drag-handle), .batch-mode.pinned) .item-footer {
     left: 28px;
 }
 
@@ -173,17 +169,14 @@
 
 /* Button Actions Styling - Integrated visually into compact item */
 .history-item.compact .item-actions {
-    position: absolute !important;
-    right: 8px;
-    top: 50%;
-    transform: translateY(-50%) translateX(10px);
+    position: relative;
     display: flex !important;
     flex-direction: row !important;
     align-items: center !important;
     gap: 4px !important;
     opacity: 0;
     visibility: hidden;
-    transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
+    transition: opacity 0.2s ease, visibility 0.2s;
     pointer-events: auto;
     
     /* WebView2 transparent window backdrop-filter fallback */
@@ -206,7 +199,6 @@ body:not(.dark-mode) .history-item.compact .item-actions {
 .history-item.compact:hover .item-actions {
     opacity: 1;
     visibility: visible;
-    transform: translateY(-50%) translateX(0);
 }
 
 .history-item.compact .item-actions .btn-icon {
@@ -297,8 +289,13 @@ body.theme-retro .history-item.compact .ai-options-dropdown button {
 }
 
 
-/* Collapse footer — children are absolutely positioned */
+/* Share the bottom edge so tags use only the space left by the actions. */
 .history-item.compact .item-footer {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: 3px;
+    gap: 4px;
     margin-top: 0 !important;
     height: 0 !important;
     overflow: visible !important;

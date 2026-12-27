@@ -110,6 +110,9 @@ pub fn save_setting(
         "app.hotkey" | "app.search_hotkey" | "app.rich_paste_hotkey" => {
             check_sequential_conflict(&settings_state, &value)?;
         },
+        "app.deduplicate" => {
+            settings_state.deduplicate.store(value == "true", Ordering::Relaxed);
+        },
         "app.quick_paste_enabled" => {
             settings_state.quick_paste_enabled.store(value == "true", Ordering::Relaxed);
         },
@@ -323,19 +326,15 @@ pub fn reset_settings(
     state: State<'_, DbState>,
     settings_state: State<'_, crate::app_state::SettingsState>,
 ) -> AppResult<()> {
-    use crate::database::{seed_defaults};
-
-    state.settings_repo.clear().map_err(AppError::from)?;
-    {
-        let conn = state.conn.lock().unwrap();
-        seed_defaults(&conn).map_err(AppError::from)?;
-    }
-
     let machine_id = crate::app::system::get_machine_id();
     let new_id = format!("{}-0000-0000-0000-000000000000", machine_id);
-    state.settings_repo.set("app.anon_id", &new_id).map_err(AppError::from)?;
+    {
+        let conn = state.conn.lock().unwrap();
+        crate::database::reset_preferences(&conn, &new_id).map_err(AppError::from)?;
+    }
+    super::system_cmd::enable_default_startup();
 
-    let main_hotkey = state.settings_repo.get("app.hotkey").unwrap_or(Some("Alt+C".to_string())).unwrap_or("Alt+C".to_string());
+    let main_hotkey = state.settings_repo.get("app.hotkey")?.unwrap_or_else(|| "Win+V".into());
     let seq_hotkey = state.settings_repo.get("app.sequential_hotkey").unwrap_or(Some("Alt+V".to_string())).unwrap_or("Alt+V".to_string());
     let rich_hotkey = state.settings_repo.get("app.rich_paste_hotkey").unwrap_or(Some("Ctrl+Shift+Z".to_string())).unwrap_or("Ctrl+Shift+Z".to_string());
     let search_hotkey = state.settings_repo.get("app.search_hotkey").unwrap_or(Some("".to_string())).unwrap_or("".to_string());
@@ -345,6 +344,14 @@ pub fn reset_settings(
     { let mut guard = settings_state.paste_method.lock().unwrap(); *guard = paste_method; }
 
     settings_state.persistent.store(true, Ordering::Relaxed);
+    settings_state.capture_files.store(true, Ordering::Relaxed);
+    settings_state.capture_rich_text.store(true, Ordering::Relaxed);
+    settings_state.quick_paste_enabled.store(false, Ordering::Relaxed);
+    settings_state.sound_enabled.store(true, Ordering::Relaxed);
+    settings_state.privacy_protection.store(false, Ordering::Relaxed);
+    settings_state.deduplicate.store(true, Ordering::Relaxed);
+    settings_state.delete_after_paste.store(false, Ordering::Relaxed);
+    settings_state.arrow_key_selection.store(true, Ordering::Relaxed);
     settings_state.sequential_mode.store(false, Ordering::Relaxed);
     settings_state.clean_link_tracking.store(true, Ordering::Relaxed);
     settings_state.merge_pdf_lines.store(true, Ordering::Relaxed);
@@ -356,7 +363,7 @@ pub fn reset_settings(
     { let mut guard = settings_state.search_hotkey.lock().unwrap(); *guard = search_hotkey.clone(); }
     { let mut guard = crate::global_state::HOTKEY_STRING.lock().unwrap(); *guard = main_hotkey.clone(); }
 
-    set_fullscreen_policy(false);
+    set_fullscreen_policy(true);
     let _ = refresh_hotkeys(&app);
 
     Ok(())

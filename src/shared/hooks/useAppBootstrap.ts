@@ -1,3 +1,4 @@
+import { useSettingsStore, type AutostartMode } from "../store/settingsStore";
 import { useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -7,8 +8,6 @@ import type { DefaultAppsMap, InstalledAppOption } from "../../features/app/type
 interface UseAppBootstrapOptions {
   setDataPath: Dispatch<SetStateAction<string>>;
   setInstalledApps: Dispatch<SetStateAction<InstalledAppOption[]>>;
-  setAutoStart: Dispatch<SetStateAction<boolean>>;
-  setAutoStartAdmin: Dispatch<SetStateAction<boolean>>;
   setWinClipboardDisabled: Dispatch<SetStateAction<boolean>>;
   setDefaultApps: Dispatch<SetStateAction<DefaultAppsMap>>;
 }
@@ -16,8 +15,6 @@ interface UseAppBootstrapOptions {
 export const useAppBootstrap = ({
   setDataPath,
   setInstalledApps,
-  setAutoStart,
-  setAutoStartAdmin,
   setWinClipboardDisabled,
   setDefaultApps
 }: UseAppBootstrapOptions) => {
@@ -42,13 +39,12 @@ export const useAppBootstrap = ({
       if (!disposed) setInstalledApps(apps.map(app => ({ label: app.name, value: app.path })));
     }).catch(console.error);
 
-    invoke<boolean>("is_autostart_enabled").then((enabled) => {
-      if (!disposed) setAutoStart(enabled);
-    }).catch(console.error);
-
-    invoke<boolean>("is_autostart_admin_enabled").then((enabled) => {
-      if (!disposed) setAutoStartAdmin(enabled);
-    }).catch(console.error);
+    invoke<AutostartMode>("get_autostart_mode").then(mode => {
+      if (!disposed) useSettingsStore.setState({ autostartMode: mode, autostartBusy: false });
+    }).catch(error => {
+      if (!disposed) useSettingsStore.setState({ autostartBusy: false });
+      console.error("Failed to read startup mode", error);
+    });
 
     invoke<boolean>("get_windows_clipboard_history").then((enabled) => {
       if (!disposed) setWinClipboardDisabled(!enabled);
@@ -73,8 +69,6 @@ export const useAppBootstrap = ({
   }, [
     setDataPath,
     setInstalledApps,
-    setAutoStart,
-    setAutoStartAdmin,
     setWinClipboardDisabled,
     setDefaultApps
   ]);

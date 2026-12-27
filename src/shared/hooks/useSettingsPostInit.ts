@@ -28,7 +28,7 @@ export const useSettingsPostInit = ({
     setSilentStart,
     setFollowMouse,
     setFollowCaret,
-    setShowAppBorder,
+    setWindowShadowEnabled,
     setShowSourceAppIcon,
     setDeleteAfterPaste,
     setMoveToTopAfterPaste,
@@ -36,7 +36,6 @@ export const useSettingsPostInit = ({
     setEdgeDocking,
     setArrowKeySelection,
     setRegistryWinVEnabled,
-    setHotkey,
     setSequentialHotkey,
     setRichPasteHotkey,
     setSearchHotkey,
@@ -93,7 +92,7 @@ export const useSettingsPostInit = ({
     if (settings["app.silent_start"] !== undefined) setSilentStart(settings["app.silent_start"] === 'true');
     if (settings["app.follow_mouse"] !== undefined) setFollowMouse(settings["app.follow_mouse"] === 'true');
     if (settings["app.follow_caret"] !== undefined) setFollowCaret(settings["app.follow_caret"] === 'true');
-    if (settings["app.show_app_border"] !== undefined) setShowAppBorder(settings["app.show_app_border"] === 'true');
+    if (settings["app.window_shadow_enabled"] !== undefined) setWindowShadowEnabled(settings["app.window_shadow_enabled"] === 'true');
     if (settings["app.show_source_app_icon"] !== undefined) setShowSourceAppIcon(settings["app.show_source_app_icon"] === 'true');
     if (settings["app.vibrancy_enabled"] !== undefined) setVibrancyEnabled(settings["app.vibrancy_enabled"] !== 'false');
     if (settings["app.delete_after_paste"] !== undefined) setDeleteAfterPaste(settings["app.delete_after_paste"] === 'true');
@@ -106,10 +105,9 @@ export const useSettingsPostInit = ({
 
     if (settings["app.use_win_v_shortcut"] !== undefined) setRegistryWinVEnabled(settings["app.use_win_v_shortcut"] === 'true');
 
-    if (settings["app.hotkey"]) setHotkey(settings["app.hotkey"]);
     if (settings["app.sequential_hotkey"] !== undefined) setSequentialHotkey(settings["app.sequential_hotkey"]);
-    if (settings["app.rich_paste_hotkey"]) setRichPasteHotkey(settings["app.rich_paste_hotkey"]);
-    if (settings["app.search_hotkey"]) setSearchHotkey(settings["app.search_hotkey"]);
+    if (settings["app.rich_paste_hotkey"] !== undefined) setRichPasteHotkey(settings["app.rich_paste_hotkey"]);
+    if (settings["app.search_hotkey"] !== undefined) setSearchHotkey(settings["app.search_hotkey"]);
     if (settings["app.sequential_mode"] !== undefined) setSequentialModeState(settings["app.sequential_mode"] === 'true');
     if (settings["app.quick_paste_enabled"] !== undefined) setQuickPasteEnabled(settings["app.quick_paste_enabled"] === 'true');
 

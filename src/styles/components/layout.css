@@ -292,6 +292,33 @@ select.search-input option {
   margin-right: 0;
 }
 
+.pinned-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: calc(100% - 12px);
+  min-height: 30px;
+  padding: 4px 10px;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  font: 600 12px/1.4 var(--font-main);
+}
+.pinned-disclosure:hover { background: var(--line-soft); color: var(--text-primary); }
+.pinned-disclosure:focus-visible { outline: 2px solid var(--accent-color); outline-offset: -2px; }
+.pinned-count {
+  color: var(--text-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.pinned-chevron {
+  margin-left: auto;
+  transition: transform .15s ease;
+}
+.pinned-disclosure[aria-expanded="true"] .pinned-chevron { transform: rotate(90deg); }
+
 .history-list-container {
   position: relative;
   width: 100%;
@@ -334,9 +361,13 @@ body:not(.dark-mode) .scroll-top-button:hover {
   color: #000 !important;
 }
 
+.history-list-container:has(> .scroll-top-button) .list-end-space {
+  height: 52px; /* 36px button + 16px bottom inset */
+}
+
 .virtual-list-wrapper [data-virtuoso-scroller="true"] {
   width: 100% !important;
-  padding: 0 6px 52px 6px !important; /* 底部留白为回到顶部按钮腾空间，避免遮挡末条操作按钮 */
+  padding: 0 6px !important;
   box-sizing: border-box !important;
   overflow-x: hidden !important;
   overflow-y: auto !important;

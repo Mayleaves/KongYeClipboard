@@ -6,6 +6,9 @@
 /* Dark Mode Variables for Fluent Theme */
 .dark-mode {
   --surface-color-rgb: 32, 32, 32;
+  --glass-background: rgba(var(--surface-color-rgb), .38);
+  --window-outline: rgb(255 255 255 / 25%);
+  --glass-muted: rgb(255 255 255 / 78%);
   
   --bg-window: rgba(var(--surface-color-rgb), 0.96);
   --bg-content: rgba(var(--surface-color-rgb), 0.85);
@@ -41,6 +44,9 @@
 /* Light Mode Variables for Fluent Theme */
 .light-mode {
   --surface-color-rgb: 255, 255, 255;
+  --glass-background: rgba(var(--surface-color-rgb), .28);
+  --window-outline: rgb(0 0 0 / 23%);
+  --glass-muted: #505050;
   
   --bg-window: rgba(var(--surface-color-rgb), 0.96);
   --bg-content: rgba(var(--surface-color-rgb), 0.85);
@@ -73,9 +79,72 @@
   --card-hover-bg: rgba(0, 0, 0, 0.015);
 }
 
+/* Windows 10 applies a dark tint even in light mode. Keep dark text legible. */
+.windows-10.light-mode {
+  --glass-background: rgba(var(--surface-color-rgb), .72);
+}
+
 /* Shared Fluent Component Styles */
-.theme-fluent .app-container {
-    /* Mica Alt 效果通过窗口底层实现，前端容器保持极高透明度 */
+.theme-fluent .app-container:is(.main-window, .compact-preview-window) {
+  position: relative;
+  border: 0;
+  box-shadow: none;
+}
+
+/* Anchor both strokes to the client area. Clipping the stroke a second time
+   against the rounded content container fades the outer antialiased pixels. */
+.theme-fluent .app-container:is(.main-window, .compact-preview-window)::after,
+.windows-11.theme-fluent .app-container:is(.main-window, .compact-preview-window)::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  box-sizing: border-box;
+  max-width: var(--outline-width, 100%);
+  max-height: var(--outline-height, 100%);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.theme-fluent .app-container:is(.main-window, .compact-preview-window)::after {
+  border: 1px solid var(--window-outline);
+}
+
+/* A thin curve spreads its color over adjacent pixels. Reinforce the inside
+   of each arc and fade to zero where it meets the straight edges. */
+.windows-11.theme-fluent .app-container:is(.main-window, .compact-preview-window)::before {
+  --arc: #000 66%, transparent 100%;
+  mask-image:
+    radial-gradient(circle var(--shell-radius) at top left, var(--arc)),
+    radial-gradient(circle var(--shell-radius) at top right, var(--arc)),
+    radial-gradient(circle var(--shell-radius) at bottom left, var(--arc)),
+    radial-gradient(circle var(--shell-radius) at bottom right, var(--arc));
+  box-shadow: inset 0 0 0 1.25px var(--window-outline);
+  opacity: .25;
+}
+
+/* With two or more physical pixels in the border, less compensation is needed. */
+@media (min-resolution: 2dppx) {
+  .windows-11.theme-fluent .app-container:is(.main-window, .compact-preview-window)::before {
+    opacity: .12;
+  }
+}
+
+body.theme-fluent.vibrancy-disabled .compact-preview-window {
+  background: rgb(var(--surface-color-rgb)) !important;
+}
+
+/* One translucent layer over the native backdrop. Only the top-level panes
+   let it through, so menus, dialogs and controls keep their own surfaces. */
+body.theme-fluent:not(.vibrancy-disabled) :is(.main-window, .compact-preview-window) {
+  background: var(--glass-background);
+  --text-muted: var(--glass-muted);
+}
+body.theme-fluent:not(.vibrancy-disabled) .main-window > :is(header, .main-content, .batch-actions) {
+  background: transparent;
+}
+body.theme-fluent:not(.vibrancy-disabled) .main-window > .main-content .pref-navigation {
+  background: rgba(var(--surface-color-rgb), .08);
 }
 
 .theme-fluent .history-item,
@@ -97,15 +166,17 @@
     border: 1px solid rgba(0, 0, 0, 0.05);
 }
 
-.theme-fluent .history-item:hover,
-.theme-fluent .compact-preview-window .preview-sheet {
+.theme-fluent .history-item:hover {
     background: var(--card-hover-bg);
     box-shadow: var(--shadow-sm);
-}
-
-.theme-fluent .history-item:hover {
     transform: translateY(-1px);
 }
+
+.theme-fluent .compact-preview-window .preview-sheet {
+    background: transparent;
+    box-shadow: none;
+}
+
 
 .theme-fluent .history-item.selected {
     background: rgba(var(--accent-color-rgb), 0.06) !important;

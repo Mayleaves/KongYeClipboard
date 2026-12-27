@@ -243,11 +243,6 @@ html, body {
     border-radius: var(--shell-radius);
 }
 
-.hide-app-border .app-container {
-    border: none !important;
-    box-shadow: none !important;
-}
-
 .vibrancy-disabled .app-container {
     background: var(--bg-body) !important; /* Use variable instead of hardcoded hex */
     background-image: none !important;

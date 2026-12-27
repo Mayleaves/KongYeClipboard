@@ -9,11 +9,11 @@ interface UseSettingsPanelPropsOptions {
   language: Locale;
   hotkeyParts: string[];
   checkHotkeyConflict: (newHotkey: string, mode: "main" | "sequential" | "rich" | "search") => boolean;
-  updateHotkey: (key: string) => void;
+  updateHotkey: (key: string) => Promise<boolean>;
   updateSequentialHotkey: (key: string) => void;
   updateRichPasteHotkey: (key: string) => void;
   updateSearchHotkey: (key: string) => void;
-  saveAppSetting: (key: string, val: string) => void;
+  saveAppSetting: (key: string, val: string) => Promise<boolean>;
   handleResetSettings: () => void;
   state: any;
 }
@@ -34,10 +34,7 @@ export const useSettingsPanelProps = ({
   return {
     t,
     language,
-    autoStart: state.autoStart,
-    setAutoStart: state.setAutoStart,
-    autoStartAdmin: state.autoStartAdmin,
-    setAutoStartAdmin: state.setAutoStartAdmin,
+    autostartMode: state.autostartMode,
     silentStart: state.silentStart,
     setSilentStart: state.setSilentStart,
     persistent: state.persistent,
@@ -121,8 +118,8 @@ export const useSettingsPanelProps = ({
     setLanguage: state.setLanguage,
     colorMode: state.colorMode,
     setColorMode: state.setColorMode,
-    showAppBorder: state.showAppBorder,
-    setShowAppBorder: state.setShowAppBorder,
+    windowShadowEnabled: state.windowShadowEnabled,
+    setWindowShadowEnabled: state.setWindowShadowEnabled,
     showSourceAppIcon: state.showSourceAppIcon,
     setShowSourceAppIcon: state.setShowSourceAppIcon,
     compactMode: state.compactMode,

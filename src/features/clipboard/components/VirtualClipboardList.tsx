@@ -18,7 +18,8 @@ const ListHeader = ({ context }: { context?: VirtuosoListContext }) => {
 const ListFooter = ({ context }: { context?: VirtuosoListContext }) => {
     if (!context) return null;
     const { isLoading, hasMore } = context;
-    if (!isLoading && !hasMore) return null;
+    // Virtuoso's absolute viewport does not include scroller padding at the end.
+    if (!isLoading && !hasMore) return <div className="list-end-space" aria-hidden />;
 
     return (
         <div style={{

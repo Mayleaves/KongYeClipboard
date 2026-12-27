@@ -9,16 +9,17 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use crate::error::{AppResult, AppError};
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
+use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::Graphics::Gdi::{
     BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
     DeleteDC, DeleteObject, HGDIOBJ, RGBQUAD, SelectObject,
 };
 use windows::Win32::UI::Shell::{
     AssocQueryStringW, ExtractIconExW, SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON,
-    SHGFI_USEFILEATTRIBUTES, ASSOCSTR_FRIENDLYAPPNAME, ASSOCSTR_EXECUTABLE, ASSOCF_VERIFY,
+    SHGFI_USEFILEATTRIBUTES, SHGFI_PIDL, SHParseDisplayName, ASSOCSTR_FRIENDLYAPPNAME, ASSOCSTR_EXECUTABLE, ASSOCF_VERIFY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, DrawIconEx, GetSystemMetrics, HICON, DI_NORMAL, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
+    DestroyIcon, DrawIconEx, GetSystemMetrics, HICON, DI_NORMAL, SM_CXICON, SM_CYICON,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -30,6 +31,50 @@ pub struct AppInfo {
 
 static EXECUTABLE_ICON_CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
 static FILE_ICON_CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+
+// Resolve preferences on the destination machine at first run or reset.
+// Never run a bare executable name or copy a path from another installation.
+fn viewer_matches(path: &Path, name: &str) -> bool {
+    path.is_absolute() && path.file_name().is_some_and(|file| file.eq_ignore_ascii_case(OsStr::new(name)))
+}
+
+fn find_viewer(name: &str, folder: &str) -> Option<String> {
+    use winreg::{enums::*, RegKey};
+    let mut candidates = Vec::new();
+    for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        let registry = RegKey::predef(root);
+        let key = format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{name}");
+        if let Ok(value) = registry.open_subkey(key).and_then(|key| key.get_value::<String, _>("")) {
+            candidates.push(std::path::PathBuf::from(value.trim_matches('"')));
+        }
+        let key = format!(r"Software\Classes\Applications\{name}\shell\open\command");
+        if let Ok(value) = registry.open_subkey(key).and_then(|key| key.get_value::<String, _>("")) {
+            if let Some((exe, _)) = value.strip_prefix('"').and_then(|s| s.split_once('"')) {
+                candidates.push(std::path::PathBuf::from(exe));
+            }
+        }
+    }
+    for root in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(dir) = std::env::var_os(root) {
+            candidates.push(Path::new(&dir).join(folder).join(name));
+        }
+    }
+    candidates.into_iter().find(|path| viewer_matches(path, name) && path.is_file())
+        .and_then(|path| path.into_os_string().into_string().ok())
+}
+
+pub(crate) fn preferred_viewers() -> impl Iterator<Item = (&'static str, String)> {
+    [("app.code", "notepad++.exe", "Notepad++"), ("app.video", "PotPlayerMini64.exe", r"DAUM\PotPlayer")]
+        .into_iter()
+        .filter_map(|(key, name, folder)| find_viewer(name, folder).map(|path| (key, path)))
+}
+
+#[test]
+fn preset_viewers_require_a_matching_absolute_executable() {
+    assert!(viewer_matches(Path::new(r"C:\Apps\NOTEPAD++.EXE"), "notepad++.exe"));
+    assert!(!viewer_matches(Path::new("notepad++.exe"), "notepad++.exe"));
+    assert!(!viewer_matches(Path::new(r"C:\Apps\other.exe"), "notepad++.exe"));
+}
 
 #[tauri::command]
 pub async fn scan_installed_apps() -> AppResult<Vec<AppInfo>> {
@@ -464,30 +509,28 @@ fn extract_executable_icon_data_url(executable_path: &str) -> AppResult<Option<S
         return Ok(None);
     }
 
+    // Get-StartApps also returns app IDs with no executable path. Resolve
+    // those through the local AppsFolder namespace, never as a launch command.
     let path = Path::new(trimmed);
-    if !path.exists() || !path.is_file() {
-        return Ok(None);
-    }
-
-    let icon = unsafe { extract_executable_icon_handle(trimmed)? };
-    let Some(icon) = icon else {
+    let icon = if !trimmed.contains(['\\', '/', ':', '\0']) && trimmed != "." && trimmed != ".." {
+        unsafe { apps_folder_icon(trimmed) }
+    } else if path.is_file() {
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("lnk")) {
+            return extract_file_icon_data_url(trimmed);
+        }
+        unsafe { extract_executable_icon_handle(trimmed)? }
+    } else {
         return Ok(None);
     };
-
-    let png_result = unsafe { render_icon_to_png_bytes(icon) };
-    let _ = unsafe { DestroyIcon(icon) };
-
-    match png_result {
-        Ok(bytes) => Ok(Some(format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(bytes)
-        ))),
-        Err(err) => Err(err),
-    }
+    icon_data_url(icon)
 }
 
 fn extract_file_icon_data_url(file_path: &str) -> AppResult<Option<String>> {
     let icon = unsafe { extract_file_icon_handle(file_path)? };
+    icon_data_url(icon)
+}
+
+fn icon_data_url(icon: Option<HICON>) -> AppResult<Option<String>> {
     let Some(icon) = icon else {
         return Ok(None);
     };
@@ -504,6 +547,24 @@ fn extract_file_icon_data_url(file_path: &str) -> AppResult<Option<String>> {
         ))),
         Err(err) => Err(err),
     }
+}
+
+unsafe fn apps_folder_icon(app_id: &str) -> Option<HICON> {
+    let name = windows::core::HSTRING::from(format!(r"shell:AppsFolder\{}", app_id));
+    let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    let mut pidl = std::ptr::null_mut();
+    let mut info = SHFILEINFOW::default();
+    if SHParseDisplayName(&name, None, &mut pidl, 0, None).is_ok() && !pidl.is_null() {
+        SHGetFileInfoW(
+            PCWSTR(pidl.cast()), FILE_ATTRIBUTE_NORMAL, Some(&mut info),
+            std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_PIDL | SHGFI_ICON | SHGFI_LARGEICON,
+        );
+        CoTaskMemFree(Some(pidl.cast()));
+    }
+    if init.is_ok() {
+        CoUninitialize();
+    }
+    (!info.hIcon.0.is_null()).then_some(info.hIcon)
 }
 
 unsafe fn extract_executable_icon_handle(executable_path: &str) -> AppResult<Option<HICON>> {
@@ -525,10 +586,10 @@ unsafe fn extract_executable_icon_handle(executable_path: &str) -> AppResult<Opt
         return Ok(None);
     }
 
-    let selected = if !small_icon.0.is_null() {
-        small_icon
-    } else {
+    let selected = if !large_icon.0.is_null() {
         large_icon
+    } else {
+        small_icon
     };
 
     if selected.0.is_null() {
@@ -600,12 +661,6 @@ unsafe fn extract_file_icon_handle(file_path: &str) -> AppResult<Option<HICON>> 
     }
 
     Ok(Some(file_info.hIcon))
-}
-
-unsafe fn render_icon_to_png_bytes(icon: HICON) -> AppResult<Vec<u8>> {
-    let width = GetSystemMetrics(SM_CXSMICON).max(16);
-    let height = GetSystemMetrics(SM_CYSMICON).max(16);
-    render_icon_to_png_bytes_with_size(icon, width, height)
 }
 
 unsafe fn render_icon_to_png_bytes_with_size(icon: HICON, width: i32, height: i32) -> AppResult<Vec<u8>> {

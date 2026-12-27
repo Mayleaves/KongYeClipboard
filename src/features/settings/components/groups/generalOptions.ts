@@ -4,14 +4,9 @@ export const generalOptions: SettingOption[] = [
     {
         key: "autostart", section: "general",
         label: ["开机自启", "開機自動啟動", "Start at sign-in"],
-        hint: ["登录 Windows 后在后台运行。", "登入 Windows 後在背景執行。", "Start in the background when you sign in to Windows."]
-    },
-    {
-        key: "autostart_admin", section: "general",
-        label: ["管理员自启", "以系統管理員身分自動啟動", "Start as administrator"],
-        hint: ["取代普通自启，可能需授权重启。",
-            "取代一般自動啟動，可能需授權重啟。",
-            "Replaces normal startup with elevated startup. Windows may ask to restart the app as administrator."]
+        hint: ["登录 Windows 后在后台运行。管理员自启可向管理员窗口粘贴。",
+            "登入 Windows 後在背景執行。管理員自啟可貼到管理員視窗。",
+            "Start in the background at sign-in. Choose Administrator to paste into elevated windows."]
     },
     {
         key: "silent_start", section: "general",
@@ -99,10 +94,10 @@ export const generalOptions: SettingOption[] = [
             "Use a translucent backdrop where supported. Turn off for a solid background."]
     },
     {
-        key: "show_app_border", section: "appearance",
-        label: ["窗口边框", "視窗邊框", "Window border"],
-        hint: ["给面板加一圈细线，方便看清边界。", "在面板周圍加上細線，方便看清邊界。",
-            "Draw a thin outline around the panel to make its edges easier to see."]
+        key: "window_shadow_enabled", section: "appearance",
+        label: ["开启阴影", "開啟陰影", "Enable window shadows"],
+        hint: ["在主窗口和悬停预览周围显示阴影。", "在主視窗和懸停預覽周圍顯示陰影。",
+            "Show shadows around the main window and hover previews."]
     },
     {
         key: "show_source_app_icon", section: "appearance",

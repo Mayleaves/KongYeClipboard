@@ -42,13 +42,13 @@ pub fn init(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let app_dir = resolve_data_dir(app)?;
     
     // 2. Logger Initialization
-    crate::logger::init(app_dir.join("winpaste.log"));
+    crate::logger::init(app_dir.join("KongYeClipboard.log"));
     info!(">>> [STARTUP] {} starting up...", crate::APP_DISPLAY_NAME);
     
     // 3. Database Initialization
     let db_path = app_dir.join("clipboard.db");
     let db_path_str = db_path.to_string_lossy();
-    let conn = database::init_db(&db_path_str).map_err(|e| {
+    let (conn, fresh) = database::open_database(&db_path_str).map_err(|e| {
         let err_msg = format!("数据库初始化失败: {}", e);
         WindowExt::show_error_box(&format!("{} 启动错误", crate::APP_DISPLAY_NAME), &err_msg);
         e
@@ -73,6 +73,9 @@ pub fn init(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let settings_repo = SqliteSettingsRepository::new(conn_arc.clone());
     
     // 4. Initial Settings & Reset Safety
+    if fresh {
+        crate::app::commands::system_cmd::enable_default_startup();
+    }
     apply_startup_resets(&settings_repo);
     
     let settings = load_settings(&settings_repo);
@@ -179,16 +182,6 @@ fn apply_startup_resets(repo: &impl SettingsRepository) {
         }
     }
     
-    // Clear default Alt+F search hotkey to avoid conflicts for existing users
-    if let Ok(Some(search_hotkey)) = repo.get("app.search_hotkey") {
-        if search_hotkey == "Alt+F" {
-            info!(">>> [STARTUP] Clearing default Alt+F search hotkey to prevent conflicts.");
-            if let Err(e) = repo.set("app.search_hotkey", "") {
-                crate::error!("Failed to clear search_hotkey: {}", e);
-            }
-        }
-    }
-
     // 管理员权限开机自启动：设置变更需要提权时，前端会先保存意图再重启为管理员。
     // 这里在（提权）启动时把意图落地为任务计划程序的实际状态。
     let admin = repo.get("app.autostart_admin").ok().flatten();
@@ -264,10 +257,33 @@ fn load_settings(repo: &impl SettingsRepository) -> StartupSettings {
             .ok()
             .flatten()
             .and_then(|v| v.parse::<u32>().ok()),
-        main_hotkey: repo.get("app.hotkey").unwrap_or(Some("Win+V".to_string())).unwrap_or("Win+V".to_string()),
+        // Fresh installs and resets explicitly seed Win+V. A missing or unreadable
+        // legacy key must not silently take over the Windows clipboard shortcut.
+        main_hotkey: repo.get("app.hotkey").ok().flatten().unwrap_or_else(|| "Alt+C".into()),
         quick_paste_enabled: repo.get("app.quick_paste_enabled").unwrap_or(Some("true".to_string())).map(|v| v == "true").unwrap_or(true),
         arrow_key_selection: repo.get("app.arrow_key_selection").unwrap_or(Some("false".to_string())).map(|v| v == "true").unwrap_or(false),
         paste_method: repo.get("app.paste_method").unwrap_or(Some("shift_insert".to_string())).unwrap_or("shift_insert".to_string()),
+    }
+}
+
+#[cfg(test)]
+mod startup_hotkey_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_explicit_win_v_binding_takes_over_windows_history() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)", []).unwrap();
+        let repo = SqliteSettingsRepository::new(std::sync::Arc::new(Mutex::new(conn)));
+        repo.set("app.use_win_v_shortcut", "true").unwrap();
+        repo.set("app.search_hotkey", "Alt+F").unwrap();
+        assert_eq!(load_settings(&repo).main_hotkey, "Alt+C");
+        for key in ["", "Ctrl+F8", "Win+V"] {
+            repo.set("app.hotkey", key).unwrap();
+            let settings = load_settings(&repo);
+            assert_eq!(settings.main_hotkey, key);
+            assert_eq!(settings.search_hotkey, "Alt+F");
+        }
     }
 }
 
@@ -391,22 +407,10 @@ fn start_services(app: &App, s: &StartupSettings, app_handle: AppHandle) {
     let disable_fullscreen_hotkeys = db_state.settings_repo
         .get("app.disable_hotkeys_fullscreen").ok().flatten().as_deref() == Some("true");
     crate::app::commands::hotkey_cmd::set_fullscreen_policy(disable_fullscreen_hotkeys);
+    // Win+V is intercepted only by the keyboard hook. A system-wide disabled
+    // hotkey does not prove that this app changed Explorer or clipboard policy.
     if let Err(error) = crate::app::commands::register_hotkey(app_handle.clone(), s.main_hotkey.clone()) {
         crate::error!("Could not restore startup shortcuts: {error}");
-    }
-
-    // Win+V Migration: If an old user has app.use_win_v_shortcut enabled AND their registry is currently optimized (from the old version),
-    // we restore their registry to normal (since we now use pure hook interception) and restart explorer once.
-    if db_state.settings_repo.get("app.use_win_v_shortcut").unwrap_or(Some("false".to_string())) == Some("true".to_string()) {
-        if crate::app::commands::system_cmd::get_registry_win_v_optimized_status() {
-            crate::info!(">>> [MIGRATION] Restoring Win+V registry settings to normal for old user...");
-            if let Ok(changed) = crate::app::commands::system_cmd::trigger_registry_win_v_optimization(false) {
-                if changed {
-                    crate::info!(">>> [MIGRATION] Restarting explorer to apply registry restoration...");
-                    let _ = crate::app::commands::system_cmd::restart_explorer();
-                }
-            }
-        }
     }
 }
 
@@ -667,7 +671,7 @@ fn init_announcement_ping(app: &App, repo: &impl SettingsRepository) {
     if repo.get("app.last_ping_date").unwrap_or(None).as_deref() != Some(&today) {
         let _ = repo.set("app.last_ping_date", &today);
         let version = app.package_info().version.to_string();
-        if let Ok(base_url) = std::env::var("WINPASTE_ANNOUNCEMENT_PING_URL") {
+        if let Ok(base_url) = std::env::var("KongYeClipboard_ANNOUNCEMENT_PING_URL") {
             let base_url = base_url.trim().to_string();
             if !base_url.is_empty() {
                 std::thread::spawn(move || {
@@ -987,7 +991,13 @@ pub fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
                 handle_blur(window);
             }
         }
+        #[cfg(windows)]
+        tauri::WindowEvent::ScaleFactorChanged { .. } => {
+            crate::app::commands::window_frame::resized(window);
+        }
         tauri::WindowEvent::Resized(size) => {
+            #[cfg(windows)]
+            crate::app::commands::window_frame::resized(window);
             if window.label() != "main" {
                 return;
             }

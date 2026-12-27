@@ -23,7 +23,7 @@ interface UseHotkeyConfigOptions {
   setIsRecordingRich: (val: boolean) => void;
   isRecordingSearch: boolean;
   setIsRecordingSearch: (val: boolean) => void;
-  saveAppSetting: (type: string, value: string) => void;
+  saveAppSetting: (type: string, value: string) => Promise<boolean>;
   t: (key: string) => string;
   pushToast: (msg: string, duration?: number) => number;
 }
@@ -102,37 +102,39 @@ export const useHotkeyConfig = ({
       .replace("Shift+)", "Shift+0");
   };
 
+  const changingMain = useRef(false);
   const updateHotkey = useCallback(
     async (rawHotkey: string) => {
+      if (changingMain.current) return false;
       const newHotkey = normalizeHotkey(rawHotkey);
-      const hasConflict = checkHotkeyConflict(newHotkey, "main");
-      if (hasConflict) {
-        setIsRecording(false);
-        return;
-      }
-
-      if (newHotkey) {
-        try {
-          await invoke<boolean>("test_hotkey_available", { hotkey: newHotkey });
-        } catch (err) {
-          const errorMsg = `❌ ${newHotkey}: ${err || "快捷键被占用"}`;
-          pushToast(errorMsg, 5000);
-          setIsRecording(false);
-          return;
-        }
-      }
-
-      setHotkey(newHotkey);
-      saveAppSetting("hotkey", newHotkey);
-      await invoke("register_hotkey", { hotkey: newHotkey }).catch((err) => {
+      changingMain.current = true;
+      let attempted = false;
+      try {
+        if (checkHotkeyConflict(newHotkey, "main")) return false;
         if (newHotkey) {
-          const errorMsg = t("hotkey_register_failed") + (err?.toString() || "");
-          pushToast(errorMsg, 3000);
+          const available = await invoke<boolean>("test_hotkey_available", { hotkey: newHotkey });
+          if (available === false) throw new Error(newHotkey);
         }
-      });
-      setIsRecording(false);
+        // The native command changes the active binding before registration
+        // can fail. Restore the old binding if registration or saving fails.
+        attempted = true;
+        await invoke("register_hotkey", { hotkey: newHotkey });
+        if (!await saveAppSetting("hotkey", newHotkey)) return false;
+        attempted = false;
+        setHotkey(newHotkey);
+        return true;
+      } catch (err) {
+        pushToast(t("hotkey_register_failed") + String(err), 5000);
+        return false;
+      } finally {
+        if (attempted) {
+          await invoke("register_hotkey", { hotkey }).catch(console.error);
+        }
+        changingMain.current = false;
+        setIsRecording(false);
+      }
     },
-    [checkHotkeyConflict, pushToast, saveAppSetting, setHotkey, setIsRecording, t]
+    [checkHotkeyConflict, hotkey, pushToast, saveAppSetting, setHotkey, setIsRecording, t]
   );
 
   // These dedicated commands register shortcuts and persist the setting in

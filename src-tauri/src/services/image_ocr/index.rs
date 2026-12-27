@@ -190,18 +190,18 @@ mod tests {
 
     #[test]
     fn backfill_and_search_screenshot() {
-        let (source, expected) = match std::env::var("WINPASTE_OCR_TEST_IMAGE") {
+        let (source, expected) = match std::env::var("KongYeClipboard_OCR_TEST_IMAGE") {
             Ok(path) => {
                 use base64::Engine;
                 let png = base64::engine::general_purpose::STANDARD.encode(std::fs::read(path).unwrap());
-                (format!("data:image/png;base64,{png}"), std::env::var("WINPASTE_OCR_SEARCH_TERM").ok())
+                (format!("data:image/png;base64,{png}"), std::env::var("KongYeClipboard_OCR_SEARCH_TERM").ok())
             }
             Err(_) => ("data:image/png;base64,sample".to_owned(), None),
         };
         let conn = history(&source);
         assert_eq!(missing(&conn, "zh").unwrap(), vec![10]);
         let data = pending_source(&conn, 10, "zh").unwrap().unwrap();
-        let result = if std::env::var_os("WINPASTE_OCR_TEST_IMAGE").is_some() {
+        let result = if std::env::var_os("KongYeClipboard_OCR_TEST_IMAGE").is_some() {
             recognize(&data, Some("zh"))
         } else {
             ImageOcr { text: "会 议\n纪 要 2026".into(), width: 400, height: 100, status: Status::Ok }

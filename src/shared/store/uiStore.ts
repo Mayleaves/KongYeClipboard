@@ -4,15 +4,19 @@ import { isWideLayout } from "../hooks/useWideLayout";
 export type SettingsSection = "history" | "paste" | "shortcuts" | "privacy" | "general" | "appearance" | "apps" | "data";
 export type SettingsPage = "home" | "changes" | SettingsSection;
 
+export interface SettingsRoute {
+  page: SettingsPage;
+  target?: string;
+}
+
 interface UIState {
   ocrEntryId: number | null;
   setOcrEntryId: (id: number | null) => void;
   showSettings: boolean;
   showTagManager: boolean;
   tagManagerEnabled: boolean;
-  settingsPage: SettingsPage;
-  settingsTarget?: string;
-  settingsFromChanges: boolean;
+  settingsRoute: SettingsRoute;
+  settingsHistory: SettingsRoute[];
   settingsChangeCount: number;
   visitSettings: (page: SettingsPage, target?: string) => void;
   backSettings: () => void;
@@ -44,27 +48,42 @@ interface UIState {
   bumpWindowShowTick: () => void;
 }
 
+export function selectMainView(state: UIState) {
+  if (state.showTagManager && state.tagManagerEnabled) return "tags";
+  return state.showSettings ? "settings" : "history";
+}
+
 export const useUIStore = create<UIState>((set) => ({
   ocrEntryId: null,
   setOcrEntryId: (ocrEntryId) => set({ ocrEntryId }),
   showSettings: false,
   showTagManager: false,
   tagManagerEnabled: true,
-  settingsPage: "home",
-  settingsFromChanges: false,
+  settingsRoute: { page: "home" },
+  settingsHistory: [],
   settingsChangeCount: 0,
-  visitSettings: (settingsPage, settingsTarget) => set(state => ({
-    settingsPage, settingsTarget,
-    settingsFromChanges: state.settingsPage === "changes" && settingsPage !== "home",
-    isRecording: false, isRecordingSequential: false, isRecordingRich: false, isRecordingSearch: false,
-  })),
-  backSettings: () => set(state => ({
-    showSettings: state.settingsPage !== "home" &&
-      (!isWideLayout() || state.settingsPage === "changes" || state.settingsFromChanges),
-    settingsPage: state.settingsFromChanges ? "changes" : "home",
-    settingsTarget: undefined, settingsFromChanges: false, showAppSelector: null,
-    isRecording: false, isRecordingSequential: false, isRecordingRich: false, isRecordingSearch: false,
-  })),
+  visitSettings: (page, target) => set(state => {
+    // Only the changes list adds a detour. Switching sidebar sections
+    // should not create a back stack or a cycle through the changes list.
+    let history: SettingsRoute[] = [];
+    if (page === "changes") history = [state.settingsRoute];
+    else if (state.settingsRoute.page === "changes" && page !== "home") {
+      history = [state.settingsRoute, ...state.settingsHistory];
+    }
+    return {
+      settingsRoute: { page, target }, settingsHistory: history,
+      isRecording: false, isRecordingSequential: false, isRecordingRich: false, isRecordingSearch: false,
+    };
+  }),
+  backSettings: () => set(state => {
+    const [previous, ...history] = state.settingsHistory;
+    return {
+      showSettings: !!previous || (state.settingsRoute.page !== "home" && !isWideLayout()),
+      settingsRoute: previous ?? { page: "home" },
+      settingsHistory: history, showAppSelector: null,
+      isRecording: false, isRecordingSequential: false, isRecordingRich: false, isRecordingSearch: false,
+    };
+  }),
   showAppSelector: null,
   isWindowPinned: false,
   showSearchBox: true,
@@ -77,8 +96,8 @@ export const useUIStore = create<UIState>((set) => ({
   windowShowTick: 0,
 
   setShowSettings: (showSettings) => set(state => showSettings === state.showSettings ? state : ({
-    showSettings, settingsPage: "home", settingsTarget: undefined,
-    settingsFromChanges: false, settingsChangeCount: 0, showAppSelector: null,
+    showSettings, settingsRoute: { page: "home" }, settingsHistory: [],
+    settingsChangeCount: 0, showAppSelector: null,
     isRecording: false, isRecordingSequential: false, isRecordingRich: false, isRecordingSearch: false
   })),
   setShowTagManager: (showTagManager) => set({ showTagManager }),

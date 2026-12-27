@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn local_ocr_smoke() {
-        let input = std::env::var("WINPASTE_OCR_TEST_IMAGE").ok();
+        let input = std::env::var("KongYeClipboard_OCR_TEST_IMAGE").ok();
         let mut encoded = Cursor::new(Vec::new());
         let blank = GrayImage::from_pixel(320, 120, Luma([255]));
         blank.write_to(&mut encoded, image::ImageFormat::Png).unwrap();

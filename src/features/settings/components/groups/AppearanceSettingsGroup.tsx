@@ -10,8 +10,8 @@ interface AppearanceSettingsGroupProps {
     LabelWithHint: ComponentType<{ hintKey: string }>;
     language: Locale;
     setLanguage: (val: Locale) => void;
-    showAppBorder: boolean;
-    setShowAppBorder: (val: boolean) => void;
+    windowShadowEnabled: boolean;
+    setWindowShadowEnabled: (val: boolean) => void;
     colorMode: 'dark' | 'light' | 'system';
     setColorMode: (val: 'dark' | 'light' | 'system') => void;
     showSourceAppIcon: boolean;
@@ -33,7 +33,7 @@ const notesIcon = "data:image/svg+xml," + encodeURIComponent(
 );
 
 const AppearanceSettingsGroup = ({
-    t, LabelWithHint, language, setLanguage, showAppBorder, setShowAppBorder,
+    t, LabelWithHint, language, setLanguage, windowShadowEnabled, setWindowShadowEnabled,
     colorMode, setColorMode, showSourceAppIcon, setShowSourceAppIcon,
     vibrancyEnabled, setVibrancyEnabled, compactMode, setCompactMode,
     clipboardItemFontSize, setClipboardItemFontSize, clipboardTagFontSize, setClipboardTagFontSize,
@@ -84,12 +84,12 @@ const AppearanceSettingsGroup = ({
                         setVibrancyEnabled(enabled);
                     }} />
             </div>
-            <div className="setting-item" data-setting="show_app_border">
-                <LabelWithHint hintKey="show_app_border" />
-                <SettingSwitch hintKey="show_app_border" checked={showAppBorder}
+            <div className="setting-item" data-setting="window_shadow_enabled">
+                <LabelWithHint hintKey="window_shadow_enabled" />
+                <SettingSwitch hintKey="window_shadow_enabled" checked={windowShadowEnabled}
                     onChange={enabled => {
-                        setShowAppBorder(enabled);
-                        saveAppSetting("show_app_border", String(enabled));
+                        setWindowShadowEnabled(enabled);
+                        saveAppSetting("window_shadow_enabled", String(enabled));
                     }} />
             </div>
 
@@ -105,8 +105,7 @@ const AppearanceSettingsGroup = ({
                 <ClipboardItemHeader sourceApp="Notes.exe" contentType="text"
                     sourceAppIcon={showSourceAppIcon ? notesIcon : null} />
                 <div className="content-preview">
-                    {caption(["周六下午三点，在图书馆门口见。", "週六下午三點，在圖書館門口見。",
-                        "Meet at the library entrance at 3 pm on Saturday."], language)}
+                    {caption(["周六三点图书馆见。", "週六三點圖書館見。", "See you at 3 pm."], language)}
                 </div>
                 <div className="item-footer">
                     <div className="item-tags-container">

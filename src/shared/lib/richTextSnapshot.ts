@@ -1,3 +1,4 @@
+import { extractRichImageFallback } from "./richImageFallback";
 import { toTauriLocalImageSrc } from "./localImageSrc";
 import {
   isHtmlishTagText,
@@ -8,9 +9,6 @@ import {
 const SNAPSHOT_CACHE_LIMIT = 240;
 const SNAPSHOT_CACHE_VERSION = "v4";
 const snapshotCache = new Map<string, string>();
-
-const RICH_IMAGE_FALLBACK_PREFIX = "<!--WINPASTE_RICH_IMAGE:";
-const RICH_IMAGE_FALLBACK_SUFFIX = "-->";
 
 const trimCache = () => {
   while (snapshotCache.size > SNAPSHOT_CACHE_LIMIT) {
@@ -27,17 +25,6 @@ const hashString = (input: string): string => {
     hash += (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24);
   }
   return (hash >>> 0).toString(16);
-};
-
-const stripRichImageFallbackMarker = (html: string): string => {
-  const start = html.lastIndexOf(RICH_IMAGE_FALLBACK_PREFIX);
-  if (start < 0) return html;
-  const markerStart = start + RICH_IMAGE_FALLBACK_PREFIX.length;
-  const endRel = html.slice(markerStart).indexOf(RICH_IMAGE_FALLBACK_SUFFIX);
-  if (endRel < 0) return html;
-  const markerEnd = markerStart + endRel;
-  const clean = `${html.slice(0, start)}${html.slice(markerEnd + RICH_IMAGE_FALLBACK_SUFFIX.length)}`.trim();
-  return clean || html;
 };
 
 type SnapshotOptions = {
@@ -73,7 +60,7 @@ const normalizeRichHtml = (html: string): {
   };
 } | null => {
   const parser = new DOMParser();
-  let processed = stripOfficePreviewNoise(stripRichImageFallbackMarker((html || "").trim()));
+  let processed = stripOfficePreviewNoise(extractRichImageFallback((html || "").trim()).cleanHtml);
   if (!processed) return null;
 
   if (

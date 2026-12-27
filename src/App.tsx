@@ -16,7 +16,9 @@ import { useHistoryFetch } from "./shared/hooks/useHistoryFetch";
 import { useHotkeyConfig } from "./shared/hooks/useHotkeyConfig";
 import { useInputFocus } from "./shared/hooks/useInputFocus";
 import { useSearchScroll } from "./shared/hooks/useSearchScroll";
+import { useWindowOutline } from "./shared/hooks/useWindowOutline";
 import { useSettingsApply } from "./shared/hooks/useSettingsApply";
+import { savePanelPreference } from "./shared/lib/panelPreferences";
 import { useSettingsInit } from "./shared/hooks/useSettingsInit";
 import { useSettingsPostInit } from "./shared/hooks/useSettingsPostInit";
 import { useSettingsSync } from "./shared/hooks/useSettingsSync";
@@ -94,6 +96,7 @@ const insertHistoryItem = (list: ClipboardEntry[], item: ClipboardEntry) => {
 };
 
 const App = () => {
+  useWindowOutline();
   const settingsState = useSettingsStore();
   const historyState = useHistoryStore();
   const uiState = useUIStore();
@@ -104,11 +107,9 @@ const App = () => {
     language,
     compactMode,
     vibrancyEnabled,
-    showAppBorder,
+    windowShadowEnabled,
     clipboardItemFontSize,
     clipboardTagFontSize,
-    setAutoStart,
-    setAutoStartAdmin,
     stickyEnabled,
     arrowKeySelection,
     soundEnabled,
@@ -215,7 +216,7 @@ const App = () => {
   const handleListScroll = useCallback((offset: number) => {
     handleSearchScroll(offset);
     setShowScrollTop(offset > 200);
-    void compactPreviewController.hide();
+    compactPreviewController.pauseForScroll();
   }, [handleSearchScroll]);
 
   const handleScrollTop = useCallback(() => {
@@ -279,20 +280,8 @@ const App = () => {
       if (isRecording || isRecordingSequential || isRecordingRich || isRecordingSearch) return;
       if (!hotkey || hotkey === t('not_set')) return;
 
-      const activeEl = document.activeElement as HTMLElement | null;
-      const isEditable = !!activeEl && (
-        activeEl.tagName === 'INPUT' ||
-        activeEl.tagName === 'TEXTAREA' ||
-        activeEl.isContentEditable
-      );
-
+      // The Windows hook handles Win+V. A plain V must remain available for typing.
       if (matchesHotkey(event, hotkey)) {
-        event.preventDefault();
-        invoke("toggle_window_cmd").catch(console.error);
-        return;
-      }
-
-      if (!isEditable && hotkey.toUpperCase().includes('WIN') && matchesHotkey(event, hotkey, { ignoreWin: true })) {
         event.preventDefault();
         invoke("toggle_window_cmd").catch(console.error);
       }
@@ -380,8 +369,6 @@ const App = () => {
   useAppBootstrap({
     setDataPath: setDataPath as any,
     setInstalledApps: setInstalledApps as any,
-    setAutoStart: setAutoStart as any,
-    setAutoStartAdmin: setAutoStartAdmin as any,
     setWinClipboardDisabled: setWinClipboardDisabled as any,
     setDefaultApps: setDefaultAppsAdapter
   });
@@ -393,7 +380,7 @@ const App = () => {
   useContextMenuBlock();
 
   useSettingsApply({
-    showAppBorder,
+    windowShadowEnabled,
     compactMode,
     settingsLoaded,
     clipboardItemFontSize,
@@ -490,7 +477,7 @@ const App = () => {
 
   const saveErrorText = useRef(t("pref_save_error"));
   saveErrorText.current = t("pref_save_error");
-  const settingWrites = useRef(new Map<string, Promise<void>>());
+  const settingWrites = useRef(new Map<string, Promise<boolean>>());
   const saveAppSetting = useCallback(async (type: string, path: string) => {
     const key = `app.${type}`;
     // Keep rapid changes to one option in order, even if it is changed back.
@@ -501,15 +488,18 @@ const App = () => {
         await invoke("save_setting", { key, value: path });
         setAppSettings({ ...useSettingsStore.getState().appSettings, [key]: path });
         if (type === 'compact_mode') {
-          try { localStorage.setItem('winpaste_compact_mode', path); } catch {}
+          savePanelPreference("compact_mode", path);
         }
+        return true;
       } catch {
         pushToast(saveErrorText.current, 4500);
+        return false;
       }
     })();
     settingWrites.current.set(key, write);
-    await write;
+    const saved = await write;
     if (settingWrites.current.get(key) === write) settingWrites.current.delete(key);
+    return saved;
   }, [setAppSettings, pushToast]);
 
   useSettingsSync({
@@ -583,6 +573,7 @@ const App = () => {
 
   const { handleResetSettings } = useAppActions({
     t,
+    flushSettings: () => Promise.all(settingWrites.current.values()),
     openConfirm,
     closeConfirm,
     pushToast
@@ -682,7 +673,7 @@ const App = () => {
   });
 
   return (
-    <div className="app-container">
+    <div className="app-container main-window">
       <AppHeader
         t={t}
         searchInputRef={searchInputRef}

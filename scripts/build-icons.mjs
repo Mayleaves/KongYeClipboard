@@ -40,5 +40,5 @@ const frames = sizes.map((size, i) => {
 });
 writeFileSync(dir + "/icon.ico", Buffer.concat([header, ...frames]));
 writeFileSync(dir + "/tray.png", png(128));
-writeFileSync(dir + "/winpaste.png", png(512));
+writeFileSync(dir + "/KongYeClipboard.png", png(512));
 writeFileSync("landing/logo.png", png(256));

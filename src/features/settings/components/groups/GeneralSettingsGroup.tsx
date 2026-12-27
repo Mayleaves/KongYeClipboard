@@ -1,7 +1,7 @@
 import type { ComponentType, CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { useSettingsStore } from "../../../../shared/store/settingsStore";
+import { useSettingsStore, type AutostartMode } from "../../../../shared/store/settingsStore";
 
 interface LabelWithHintProps {
     hintKey: string;
@@ -10,10 +10,7 @@ interface LabelWithHintProps {
 interface GeneralSettingsGroupProps {
     t: (key: string) => string;
     LabelWithHint: ComponentType<LabelWithHintProps>;
-    autoStart: boolean;
-    setAutoStart: (val: boolean) => void;
-    autoStartAdmin: boolean;
-    setAutoStartAdmin: (val: boolean) => void;
+    autostartMode: AutostartMode | null;
     silentStart: boolean;
     setSilentStart: (val: boolean) => void;
     hideTrayIcon: boolean;
@@ -73,6 +70,22 @@ interface RangeProps {
 }
 
 export function SettingRange({ hintKey, LabelWithHint, value, min, max, unit, disabled, onChange }: RangeProps) {
+    const bindWheel = (input: HTMLInputElement | null) => {
+        if (!input) return;
+        // React's delegated wheel handler is passive, so listen on the input.
+        const handleWheel = (event: WheelEvent) => {
+            if (input.disabled || event.ctrlKey || event.metaKey || event.shiftKey ||
+                !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+            event.preventDefault();
+            const previous = input.valueAsNumber;
+            if (event.deltaY < 0) input.stepUp();
+            else input.stepDown();
+            if (input.valueAsNumber === previous) return;
+            onChange(input.valueAsNumber);
+        };
+        input.addEventListener("wheel", handleWheel, { passive: false });
+        return () => input.removeEventListener("wheel", handleWheel);
+    };
     const progress = Math.max(0, Math.min(100, (value - min) * 100 / (max - min)));
     return (
         <div className="setting-item column" data-setting={hintKey}>
@@ -81,6 +94,7 @@ export function SettingRange({ hintKey, LabelWithHint, value, min, max, unit, di
                 <output htmlFor={`range-${hintKey}`}>{value}{unit}</output>
             </div>
             <input id={`range-${hintKey}`} type="range" min={min} max={max} step={1}
+                ref={bindWheel}
                 value={value} disabled={disabled} aria-valuetext={`${value}${unit}`}
                 aria-labelledby={`setting-title-${hintKey}`} aria-describedby={`setting-help-${hintKey}`}
                 style={{ "--range-progress": `${progress}%` } as CSSProperties}
@@ -97,7 +111,7 @@ const subtitles = {
 
 const GeneralSettingsGroup = ({
     t, LabelWithHint,
-    autoStart, setAutoStart, autoStartAdmin, setAutoStartAdmin,
+    autostartMode,
     silentStart, setSilentStart, hideTrayIcon, setHideTrayIcon,
     edgeDocking, setEdgeDocking, followMouse, setFollowMouse, followCaret, setFollowCaret,
     soundEnabled, setSoundEnabled, soundVolume, setSoundVolume, pasteSoundEnabled, setPasteSoundEnabled,
@@ -117,33 +131,28 @@ const GeneralSettingsGroup = ({
         }
     };
 
-    const changeAdminStartup = async (enabled: boolean) => {
-        // The restart must await persistence. Undo the request if UAC is cancelled.
-        const saveIntent = (value: boolean) => invoke("save_setting", {
-            key: "app.autostart_admin", value: String(value)
-        });
+    const startupBusy = useSettingsStore(state => state.autostartBusy);
+    const changeStartup = async (mode?: AutostartMode) => {
+        if (useSettingsStore.getState().autostartBusy || mode === autostartMode) return;
+        useSettingsStore.setState({ autostartBusy: true });
         try {
-            if (!await invoke<boolean>("check_is_admin")) {
-                const confirmed = await ask(
-                    t(enabled ? "autostart_admin_requires_admin" : "autostart_admin_disable_requires_admin"),
-                    { title: t("autostart_admin"), kind: "warning" }
-                );
-                if (!confirmed) return;
-                await saveIntent(enabled);
-                try {
-                    await invoke("restart_as_admin");
-                } catch (error) {
-                    await saveIntent(autoStartAdmin);
-                    throw error;
-                }
-                return;
+            if (mode && (mode === "admin" || autostartMode === "admin") && !await invoke<boolean>("check_is_admin")) {
+                if (!await ask(t("autostart_confirm"), { title: t("autostart"), kind: "warning" })) return;
             }
-            await invoke("set_autostart_admin", { enabled });
-            setAutoStartAdmin(enabled);
-            if (enabled) setAutoStart(false);
-            await saveIntent(enabled);
+            const actual = mode
+                ? await invoke<AutostartMode>("set_autostart_mode", { mode })
+                : await invoke<AutostartMode>("get_autostart_mode");
+            useSettingsStore.setState({ autostartMode: actual });
         } catch (error) {
-            alert(`${t('autostart_admin_failed')}\n${error}`);
+            // Windows may have refused the change or the user may have cancelled UAC.
+            const actual = await invoke<AutostartMode>("get_autostart_mode").catch(() => null);
+            useSettingsStore.setState({ autostartMode: actual });
+            const message = String(error);
+            if (!message.includes("autostart_cancelled")) {
+                alert(t(message.includes("autostart_account_mismatch") ? "autostart_account_mismatch" : "autostart_error"));
+            }
+        } finally {
+            useSettingsStore.setState({ autostartBusy: false });
         }
     };
 
@@ -171,14 +180,19 @@ const GeneralSettingsGroup = ({
     return (
         <>
             <h3 className="settings-subtitle">{startup}</h3>
-            <div className="setting-item" data-setting="autostart">
+            <div className="setting-item column" data-setting="autostart">
                 <LabelWithHint hintKey="autostart" />
-                <SettingSwitch hintKey="autostart" checked={autoStart && !autoStartAdmin} disabled={autoStartAdmin}
-                    onChange={enabled => applySwitch("toggle_autostart", enabled, setAutoStart)} />
-            </div>
-            <div className="setting-item" data-setting="autostart_admin">
-                <LabelWithHint hintKey="autostart_admin" />
-                <SettingSwitch hintKey="autostart_admin" checked={autoStartAdmin} onChange={changeAdminStartup} />
+                {autostartMode || startupBusy ? (
+                    <div className="settings-choices startup-choices" role="group" aria-busy={startupBusy}
+                        aria-labelledby="setting-title-autostart" aria-describedby="setting-help-autostart">
+                        {(["off", "normal", "admin"] as const).map(mode => (
+                            <button key={mode} type="button" className="btn-icon" disabled={startupBusy}
+                                aria-pressed={autostartMode === mode} onClick={() => changeStartup(mode)}>
+                                {t("autostart_" + mode)}
+                            </button>
+                        ))}
+                    </div>
+                ) : <button type="button" className="btn-icon" onClick={() => changeStartup()}>{t("retry")}</button>}
             </div>
             <div className="setting-item" data-setting="silent_start">
                 <LabelWithHint hintKey="silent_start" />

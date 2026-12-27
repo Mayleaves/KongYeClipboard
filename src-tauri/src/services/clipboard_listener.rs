@@ -23,7 +23,7 @@ pub fn listen_clipboard(callback: ClipboardCallback) {
     std::thread::spawn(move || {
         unsafe {
             let instance = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap();
-            let window_class = "winpasteClipboardListener";
+            let window_class = "KongYeClipboardListener";
             let window_class_w: Vec<u16> = window_class.encode_utf16().chain(std::iter::once(0)).collect();
             
             let wnd_class = WNDCLASSW {

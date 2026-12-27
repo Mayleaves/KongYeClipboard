@@ -42,8 +42,13 @@
   color: var(--text-secondary);
 }
 
-.settings-changes-link b, .pref-badge {
+.settings-changes-link b {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  text-align: center;
   font: 600 11px/17px var(--font-main);
+  font-variant-numeric: tabular-nums;
   min-width: 17px;
   padding: 0 4px;
   border-radius: 10px;
@@ -206,6 +211,9 @@
 }
 .preferences .setting-item:last-child { border-bottom: 0; }
 .preferences .setting-item.column { align-items: stretch; gap: 8px; }
+.preferences .setting-item.pref-disclosure { padding: 0; gap: 0; }
+.pref-disclosure > .pref-section { padding: 12px 0; }
+.pref-disclosure > div { padding-bottom: 12px; }
 .preferences .setting-item .switch { margin: 0; }
 .preferences .item-label-group { padding: 0; }
 .preferences .setting-item .hint { margin-top: 3px; }
@@ -230,6 +238,11 @@
 }
 .settings-choices > .btn-icon { flex: 1 1 60px; }
 .settings-choices > .btn-icon svg { flex: none; }
+.settings-choices.startup-choices {
+  display: grid;
+  grid-template-columns: minmax(max-content, .8fr) minmax(max-content, 1fr) minmax(max-content, 1.15fr);
+}
+.preferences .startup-choices > .btn-icon { padding-inline: 4px; white-space: nowrap; }
 .preferences .settings-range-label { display: flex; align-items: center; gap: 8px; }
 .settings-range-label output {
   font-weight: 600;
@@ -238,12 +251,17 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* Include the space around the 5px track in the wheel target. */
 .preferences .setting-item input[type="range"] {
-  margin: 8px 0;
   cursor: pointer;
-  height: 5px;
   border: none;
-  border-radius: 8px;
+  box-sizing: border-box;
+  margin: 0;
+  height: 21px;
+  padding: 8px 0;
+  background-origin: content-box;
+  background-clip: content-box;
+  border-radius: 3px / 11px;
 }
 .preferences .setting-item input[type="range"]::-webkit-slider-runnable-track { height: 5px; }
 .preferences .setting-item input[type="range"]::-webkit-slider-thumb {
@@ -256,6 +274,10 @@
 .preferences .setting-item input[type="range"]:disabled { opacity: .5; cursor: not-allowed; }
 .preferences .setting-item .settings-select { width: 100%; min-width: 0; }
 .preferences .settings-card-preview { width: 100%; margin: 10px 0 2px; cursor: default; }
+/* Reserve one line at each maximum font size. The live preview must not
+   move the sliders out from under the pointer as their values change. */
+.settings-card-preview:not(.compact) .content-preview { min-height: 27px; }
+.settings-card-preview:not(.compact) .item-footer { min-height: 28px; }
 .pref-comparison {
   font-size: 12px;
   line-height: 1.45;

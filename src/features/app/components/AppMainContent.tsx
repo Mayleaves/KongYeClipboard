@@ -4,7 +4,7 @@ import { useBatchStore } from "../../../shared/store/batchStore";
 import type { RefObject, ReactNode } from "react";
 import { motion, Reorder, useDragControls, AnimatePresence } from "framer-motion";
 import type { DragControls } from "framer-motion";
-import { ArrowUp, Clipboard, X } from "lucide-react";
+import { ArrowUp, ChevronRight, Clipboard, Pin, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import type { StickyEntry } from "../../../shared/types/sticky";
 import { StickyManager } from "../../sticky/StickyManager";
@@ -14,7 +14,8 @@ import type { ClipboardEntry } from "../../../shared/types";
 import type { VirtualClipboardListHandle } from "../../clipboard/types";
 import { useSettingsStore } from "../../../shared/store/settingsStore";
 import { useHistoryStore } from "../../../shared/store/historyStore";
-import { useUIStore } from "../../../shared/store/uiStore";
+import { selectMainView, useUIStore } from "../../../shared/store/uiStore";
+import { compactPreviewController } from "../../clipboard/lib/compactPreviewController";
 
 // Settings and tag manager are heavy (react-select, tag UI) and only rendered
 // when the user opens them — keep them out of the startup chunk. Both read CSS
@@ -131,11 +132,11 @@ const AppMainContent = ({
   onStickyRemoved,
   stickyEnabled
 }: AppMainContentProps) => {
-  const {
-    showSettings,
-    showTagManager,
-    tagManagerEnabled,
-  } = useUIStore();
+  const view = useUIStore(selectMainView);
+
+  useLayoutEffect(() => {
+    if (view !== "history") void compactPreviewController.hide();
+  }, [view]);
 
   const {
     compactMode,
@@ -208,7 +209,7 @@ const AppMainContent = ({
   useLayoutEffect(() => {
     const batch = useBatchStore.getState();
     if (batch.active) batch.exit();
-  }, [showSettings, showTagManager, search, typeFilter]);
+  }, [view, search, typeFilter]);
 
   useLayoutEffect(() => {
     const pins = pinnedCollapsed && !isPinnedExpanded ? [] : orderedPinnedIds;
@@ -250,9 +251,11 @@ const AppMainContent = ({
     transition: { duration: 0.15, ease: "easeOut" as const }
   };
 
+  // Keep exit animations within a page. A departing history list must never
+  // cover the next page or receive clicks while its lazy module loads.
   return (
-    <AnimatePresence mode="popLayout">
-      {showTagManager && tagManagerEnabled ? (
+    <AnimatePresence key={view} mode="popLayout">
+      {view === "tags" ? (
         <motion.div
           key="tag-manager"
           {...transitionConfig}
@@ -262,7 +265,7 @@ const AppMainContent = ({
             <TagManager t={t} theme="fluent" />
           </Suspense>
         </motion.div>
-      ) : showSettings ? (
+      ) : view === "settings" ? (
         <motion.div
           key="settings-panel"
           {...transitionConfig}
@@ -328,6 +331,7 @@ const AppMainContent = ({
           key="main-list"
           {...transitionConfig}
           className="history-list-container"
+          onWheelCapture={() => compactPreviewController.pauseForScroll()}
         >
           <VirtualClipboardList
             key={typeFilter ?? "all"}
@@ -370,31 +374,26 @@ const AppMainContent = ({
                 )}
                 {pinnedItems.length > 0 ? (
                 pinnedCollapsed ? (
-                  <div style={{ marginBottom: "8px" }}>
-                    <div
-                      onClick={() => setIsPinnedExpanded(!isPinnedExpanded)}
-                      style={{
-                        padding: "6px 12px",
-                        fontSize: "11px",
-                        fontWeight: "bold",
-                        color: "var(--text-secondary)",
-                        cursor: "pointer",
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "6px",
-                        userSelect: "none"
-                      }}
+                  <div>
+                    <button
+                      type="button"
+                      className="pinned-disclosure"
+                      aria-expanded={isPinnedExpanded}
+                      onMouseDown={event => event.preventDefault()}
+                      onClick={() => setIsPinnedExpanded(open => !open)}
                     >
-                      <span style={{ transform: isPinnedExpanded ? 'rotate(90deg)' : 'rotate(0deg)', transition: 'transform 0.2s', display: 'inline-block' }}>▶</span>
-                      {t('pinned_items_title') || '置顶记录'} ({pinnedItems.length})
-                    </div>
+                      <Pin size={14} strokeWidth={1.7} aria-hidden />
+                      <span>{t("pinned_items_title")}</span>
+                      <span className="pinned-count">{pinnedItems.length}</span>
+                      <ChevronRight className="pinned-chevron" size={15} strokeWidth={1.7} aria-hidden />
+                    </button>
                     {isPinnedExpanded && (
                       <Reorder.Group
                         axis="y"
                         values={orderedPinnedIds}
                         onReorder={handlePinnedIdsReorder}
                         className={isDraggingPinned ? "pinned-reorder dragging" : "pinned-reorder"}
-                        style={{ listStyle: "none", padding: 0 }}
+                        style={{ listStyle: "none", padding: 0, margin: 0 }}
                       >
                         {orderedPinnedItems.map((item, index) => (
                           <SortableItem

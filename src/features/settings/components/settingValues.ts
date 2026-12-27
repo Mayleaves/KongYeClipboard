@@ -9,7 +9,7 @@ export type SettingValues = Record<string, Value>;
 export function settingValues(p: SettingsPanelProps): SettingValues {
   const raw = p.appSettings;
   return {
-    autostart: p.autoStart && !p.autoStartAdmin, autostart_admin: p.autoStartAdmin,
+    autostart: p.autostartMode ?? "",
     silent_start: p.silentStart, hide_tray_icon: p.hideTrayIcon,
     edge_docking: p.edgeDocking,
     popup_position: p.followCaret ? "follow_caret" : p.followMouse ? "follow_mouse" : "center",
@@ -31,7 +31,7 @@ export function settingValues(p: SettingsPanelProps): SettingValues {
     privacy_protection_kinds: [...p.privacyProtectionKinds].sort().join(","),
     privacy_protection_custom_rules: p.privacyProtectionCustomRules,
     color_mode: p.colorMode, language: p.language, compact_mode: p.compactMode,
-    show_app_border: p.showAppBorder, show_source_app_icon: p.showSourceAppIcon,
+    window_shadow_enabled: p.windowShadowEnabled, show_source_app_icon: p.showSourceAppIcon,
     vibrancy_enabled: p.vibrancyEnabled, clipboard_item_font_size: p.clipboardItemFontSize,
     clipboard_tag_font_size: p.clipboardTagFontSize,
     ...Object.fromEntries(appOptions.map(({key}) => [key, raw["app." + key] || ""]))
@@ -43,6 +43,7 @@ export function valueLabel(p: SettingsPanelProps, key: string, value: Value) {
   if (typeof value === "boolean") return t(value ? "pref_on" : "pref_off");
   if (value === undefined) return "";
   const text = String(value);
+  if (key === "autostart") return text ? t("autostart_" + text) : "";
   if (key === "sound_volume") return text + "%";
   if (key.endsWith("_font_size")) return text + " px";
   if (key === "language") return ({zh: "简体中文", tw: "繁體中文", en: "English"} as Record<string, string>)[text];

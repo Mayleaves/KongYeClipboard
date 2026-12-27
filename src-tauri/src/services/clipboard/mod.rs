@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use base64::Engine;
 
+use crate::domain::rich_image::attach_rich_image_fallback;
 use utils::*;
 
 const DEFAULT_CLIPBOARD_SETTLE_DELAY_MS: u64 = 100;

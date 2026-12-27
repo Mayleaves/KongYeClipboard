@@ -5,19 +5,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { Link, ScanText } from "lucide-react";
 import { useUIStore } from "../../../shared/store/uiStore";
 import type { ClipboardEntry } from "../../../shared/types";
-
-const truncation = "... [Truncated for speed]";
-
-function webAddress(content: string) {
-    const value = content.trim();
-    if (!/^(https?:\/\/|www\.)[^\s/\\]/i.test(value) || /[\s\\]/.test(value)) return null;
-    try {
-        const url = new URL(/^www\./i.test(value) ? "https://" + value : value);
-        return url.hostname ? url.href : null;
-    } catch {
-        return null;
-    }
-}
+import { truncation, webAddress } from "../lib/clipboardLink";
 
 export default function ClipboardQuickAction({ item, t }: {
     item: ClipboardEntry;

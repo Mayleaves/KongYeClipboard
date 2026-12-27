@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { currentMonitor, getCurrentWindow, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
+import { readPanelPreference, savePanelPreference } from "../../../shared/lib/panelPreferences";
 import { FoldHorizontal, UnfoldHorizontal } from "lucide-react";
 
 const NARROW = 306;
@@ -17,13 +18,11 @@ function viewportIsWide() {
   return isWide(window.innerWidth, window.screen.availWidth || WIDE);
 }
 
-const storageKey = (wide: boolean) => wide ? "winpaste_window_wide_width" : "winpaste_window_narrow_width";
+const widthKey = (wide: boolean) => wide ? "window_wide_width" : "window_narrow_width";
 
 function preferredWidth(wide: boolean, available: number) {
-  try {
-    const saved = Number(localStorage.getItem(storageKey(wide)));
-    if (Number.isFinite(saved) && saved >= MIN_WIDTH && isWide(saved, available) === wide) return saved;
-  } catch { /* Storage can be unavailable in WebView2. */ }
+  const saved = Number(readPanelPreference(widthKey(wide)));
+  if (Number.isFinite(saved) && saved >= MIN_WIDTH && isWide(saved, available) === wide) return saved;
   return wide ? WIDE : Math.max(MIN_WIDTH, Math.min(NARROW, available - 40));
 }
 
@@ -54,7 +53,7 @@ async function toggleWidth() {
   // Tauri persists the active size. Only remember the other width when switching,
   // without replacing a user's wider preference with a small monitor's limit.
   if (!wide || inner.width < maxWidth || available >= WIDE) {
-    try { localStorage.setItem(storageKey(wide), String(current)); } catch { /* optional */ }
+    savePanelPreference(widthKey(wide), String(current));
   }
 }
 

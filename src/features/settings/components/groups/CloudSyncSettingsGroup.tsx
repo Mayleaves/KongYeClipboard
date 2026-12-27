@@ -297,7 +297,7 @@ const CloudSyncSettingsGroup = ({
                             value={cloudSyncWebdavBasePath}
                             onFocus={() => invoke("focus_clipboard_window").catch(console.error)}
                             onChange={(e) => setCloudSyncWebdavBasePath(e.target.value)}
-                            onBlur={() => saveCloudSync("cloud_sync_webdav_base_path", cloudSyncWebdavBasePath.trim() || "winpaste-sync")}
+                            onBlur={() => saveCloudSync("cloud_sync_webdav_base_path", cloudSyncWebdavBasePath.trim() || "KongYeClipboard-sync")}
                             placeholder="sync"
                         />
                     </div>

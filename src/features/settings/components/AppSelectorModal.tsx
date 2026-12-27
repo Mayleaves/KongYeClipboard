@@ -1,94 +1,76 @@
-import { AnimatePresence, motion } from "framer-motion";
+import { useLayoutEffect, useRef } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { X } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { FolderOpen, X } from "lucide-react";
 import AppSelector from "./AppSelector";
 import type { InstalledAppOption } from "../../app/types";
+import "./AppSelector.css";
 
 interface AppSelectorModalProps {
     show: string | null;
     installedApps: InstalledAppOption[];
-    theme: string;
-    colorMode: string;
+    current: string;
+    systemApp?: string;
+    kind: string;
     t: (key: string) => string;
     onClose: () => void;
     onSave: (type: string, val: string) => void;
 }
 
-const AppSelectorModal = ({ show, installedApps, theme, colorMode, t, onClose, onSave }: AppSelectorModalProps) => (
-    <AnimatePresence>
-        {show && (
-            <div className="modal-overlay" onClick={onClose}>
-                <motion.div
-                    initial={{ scale: 0.9, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    exit={{ scale: 0.9, opacity: 0 }}
-                    className="modal-content"
-                    style={{
-                        width: '92%',
-                        maxWidth: '500px',
-                        gap: '12px',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        maxHeight: '90vh',
-                        overflowY: 'auto'
-                    }}
-                    onClick={(e) => e.stopPropagation()}
-                >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-                        <h3 className="modal-title">{t('select_app_title')}</h3>
-                        <button className="btn-icon" onClick={onClose} style={{ border: 'none', background: 'transparent', boxShadow: 'none' }}>
-                            <X size={18} />
-                        </button>
-                    </div>
+export default function AppSelectorModal({ show, installedApps, current, systemApp, kind, t, onClose, onSave }: AppSelectorModalProps) {
+    const ref = useRef<HTMLDialogElement>(null);
 
-                    <div className="selector-container">
-                        <AppSelector
-                            type={show}
-                            installedApps={installedApps}
-                            theme={theme}
-                            colorMode={colorMode}
-                            onSelect={(val) => {
-                                if (show) onSave(show, val);
-                                onClose();
-                            }}
-                            t={t}
-                        />
-                    </div>
+    useLayoutEffect(() => {
+        const dialog = ref.current;
+        if (!show || !dialog) return;
+        dialog.showModal();
+        dialog.querySelector("input")?.focus();
+        void invoke("focus_clipboard_window").catch(console.error);
+        // Let WebView2 handle Enter for the search box and the footer buttons.
+        void invoke("set_search_focused", { focused: true }).catch(console.error);
+        return () => {
+            dialog.close();
+            void invoke("set_search_focused", { focused: false }).catch(console.error);
+        };
+    }, [show]);
 
-                    <div style={{ display: 'flex', gap: '12px', marginTop: '16px' }}>
-                        <button
-                            className="confirm-dialog-button primary"
-                            onClick={async () => {
-                                try {
-                                    const selected = await open({
-                                        multiple: false,
-                                        filters: [{
-                                            name: 'Applications',
-                                            extensions: ['exe', 'cmd', 'bat', 'lnk']
-                                        }]
-                                    });
-                                    if (selected && show) {
-                                        onSave(show, selected as string);
-                                        onClose();
-                                    }
-                                } catch (err) { console.error(err); }
-                            }}
-                            style={{ flex: 1, height: '36px', fontSize: '13px' }}
-                        >
-                            {t('browse_file')}
-                        </button>
-                        <button
-                            className="confirm-dialog-button"
-                            onClick={onClose}
-                            style={{ flex: 1, height: '36px', fontSize: '13px' }}
-                        >
-                            {t('cancel')}
-                        </button>
-                    </div>
-                </motion.div>
+    if (!show) return null;
+    const choose = (value: string) => {
+        if (value !== current) onSave(show, value);
+        onClose();
+    };
+    const browse = async () => {
+        const dialog = ref.current;
+        try {
+            const selected = await open({
+                multiple: false,
+                filters: [{ name: t("select_app_title"), extensions: ["exe", "cmd", "bat", "lnk"] }]
+            });
+            if (selected && dialog?.open) choose(selected);
+        } catch (err) { console.error(err); }
+    };
+
+    return <dialog ref={ref} className="app-picker" aria-labelledby="app-picker-heading"
+        aria-describedby="app-picker-kind" onCancel={e => { e.preventDefault(); onClose(); }}
+        onClick={e => {
+            if (e.target !== e.currentTarget) return;
+            const box = e.currentTarget.getBoundingClientRect();
+            if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) onClose();
+        }}>
+        <div className="app-picker-header">
+            <div>
+                <h3 id="app-picker-heading">{t("select_app_title")}</h3>
+                <p id="app-picker-kind">{t("app_picker_kind").replace("{kind}", kind)}</p>
             </div>
-        )}
-    </AnimatePresence>
-);
-
-export default AppSelectorModal;
+            <button type="button" className="app-picker-close" aria-label={t("close")} onClick={onClose}><X size={17} /></button>
+        </div>
+        <AppSelector key={show} type={show} installedApps={installedApps} current={current}
+            systemApp={systemApp} onSelect={choose} t={t} />
+        <footer>
+            <button type="button" className="app-picker-browse" onClick={browse}>
+                <FolderOpen size={15} />{t("browse_file")}
+            </button>
+            <button type="button" className="app-picker-cancel" onClick={onClose}>{t("cancel")}</button>
+        </footer>
+    </dialog>;
+}

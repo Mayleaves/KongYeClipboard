@@ -931,8 +931,7 @@
               <path d="M7 11V7a5 5 0 0110 0v4" />
             </svg></div>
           <h3 data-i18n="feat_privacy_title">Privacy protection</h3>
-          <p data-i18n="feat_privacy_desc">Auto-detects and masks phone numbers, ID cards, emails, and passwords. Add
-            custom regex rules. Sensitive data is AES-encrypted at rest.</p>
+          <p data-i18n="feat_privacy_desc">Masking is off by default. Turn it on to hide phone numbers, ID numbers, emails and passwords. You can also add custom rules.</p>
         </div>
         <div class="feature-card">
           <div class="feature-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -1116,7 +1115,7 @@
           feat_format_title: '多格式捕获',
           feat_format_desc: '支持纯文本、富文本 HTML、图片、文件路径和 GIF 动图。每条记录都标注来源应用，一眼便知从哪复制。图片直接入库持久保存，缩略图异步加载，再多图片也流畅；复制文件条目后可直接在记事本、终端粘贴为路径列表。',
           feat_privacy_title: '隐私保护',
-          feat_privacy_desc: '自动检测并脱敏手机号、身份证、邮箱和密码。支持自定义正则规则。敏感数据使用 AES 加密存储。',          feat_sequential_title: '顺序粘贴模式',
+          feat_privacy_desc: '敏感内容默认不遮挡。开启后可自动遮挡手机号、身份证号、邮箱和密码，也可添加自定义规则。',          feat_sequential_title: '顺序粘贴模式',
           feat_sequential_desc: '将多条内容加入队列，一键逐条粘贴。适合填表、批量处理结构化数据的场景。',
           feat_pin_title: '置顶与贴图',
           feat_pin_desc: '常用条目一键置顶。贴图模式可将任意内容独立悬浮，在切换应用时依然可见。',
@@ -1189,7 +1188,7 @@
           feat_format_title: 'Multi-format capture',
           feat_format_desc: 'Captures plain text, rich HTML, images, file paths, and GIFs. Each entry shows its source application so you know exactly where it came from. Images are stored persistently with async thumbnails for smooth scrolling; copied files can also be pasted into Notepad or terminals as plain-text paths.',
           feat_privacy_title: 'Privacy protection',
-          feat_privacy_desc: 'Auto-detects and masks phone numbers, ID cards, emails, and passwords. Add custom regex rules. Sensitive data is AES-encrypted at rest.',          feat_sequential_title: 'Sequential paste mode',
+          feat_privacy_desc: 'Masking is off by default. Turn it on to hide phone numbers, ID numbers, emails and passwords. You can also add custom rules.',          feat_sequential_title: 'Sequential paste mode',
           feat_sequential_desc: 'Queue up multiple items and paste them one by one with a single hotkey. Perfect for filling forms or copying structured data.',
           feat_pin_title: 'Pin & sticky mode',
           feat_pin_desc: 'Pin frequently-used items to the top. Sticky mode lets you detach entries as floating windows that stay visible while you work in other apps.',
@@ -1234,7 +1233,7 @@
         }
       };
 
-      var VERSION = '1.11.0'; // local preview fallback
+      var VERSION = '2.0.0'; // local preview fallback
       var langToggle = document.getElementById('langToggle');
 
       // ── Detect language ──

@@ -24,8 +24,8 @@ export const clipboardOptions: SettingOption[] = [
     },
     {
         key: "capture_files", section: "history",
-        label: ["记录文件路径", "記錄檔案路徑", "Remember copied files"],
-        hint: ["关闭后仍会记录常见格式的图片。",
+        label: ["记录复制的文件", "記錄檔案路徑", "Remember copied files"],
+        hint: ["保存文件位置，方便再次粘贴。原文件移动或删除后记录可能失效。",
             "關閉後仍會記錄常見格式的圖片。",
             "Remember file paths for pasting later. Common image formats are still captured when this is off."]
     },

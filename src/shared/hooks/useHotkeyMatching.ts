@@ -1,11 +1,6 @@
-interface MatchHotkeyOptions {
-  ignoreWin?: boolean;
-}
-
 export const matchesHotkey = (
   event: KeyboardEvent,
-  hotkeyStr: string,
-  opts: MatchHotkeyOptions = {}
+  hotkeyStr: string
 ) => {
   if (!hotkeyStr) return false;
 
@@ -35,11 +30,7 @@ export const matchesHotkey = (
   if (event.ctrlKey !== ctrl) return false;
   if (event.shiftKey !== shift) return false;
   if (event.altKey !== alt) return false;
-  if (!opts.ignoreWin) {
-    if (event.metaKey !== win) return false;
-  } else {
-    if (!win && event.metaKey) return false;
-  }
+  if (event.metaKey !== win) return false;
 
   const keyPart = parts.filter((p) => !isModifier(p)).pop();
   if (!keyPart) return false;

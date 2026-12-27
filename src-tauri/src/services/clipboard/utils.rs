@@ -1,3 +1,4 @@
+use crate::domain::rich_image::{attach_rich_image_fallback, split_rich_html_and_image_fallback};
 use crate::domain::models::ClipboardEntry;
 use crate::database::save_image_to_file;
 use base64::{engine::general_purpose, Engine as _};
@@ -11,8 +12,6 @@ const HTML_TRUNCATION_SUFFIX: &str = "... [HTML Truncated]";
 const TEXT_PREVIEW_MAX_CHARS: usize = 500;
 const TEXT_PREVIEW_TRUNCATED_CHARS: usize = TEXT_PREVIEW_MAX_CHARS - 3;
 const RICH_TEXT_PREVIEW_FALLBACK: &str = "[Rich Text Content]";
-pub const RICH_IMAGE_FALLBACK_PREFIX: &str = "<!--WINPASTE_RICH_IMAGE:";
-pub const RICH_IMAGE_FALLBACK_SUFFIX: &str = "-->";
 
 fn truncate_chars_with_suffix(text: &str, max_chars: usize, suffix: &str) -> String {
     if text.chars().count() <= max_chars {
@@ -484,33 +483,6 @@ pub fn build_image_preview_data_url(source: &str, max_dim: u32) -> Option<String
     ))
 }
 
-pub fn attach_rich_image_fallback(html: &str, payload: &str) -> String {
-    let mut out = String::with_capacity(
-        html.len() + RICH_IMAGE_FALLBACK_PREFIX.len() + RICH_IMAGE_FALLBACK_SUFFIX.len() + payload.len() + 1,
-    );
-    out.push_str(html.trim_end());
-    out.push('\n');
-    out.push_str(RICH_IMAGE_FALLBACK_PREFIX);
-    out.push_str(payload);
-    out.push_str(RICH_IMAGE_FALLBACK_SUFFIX);
-    out
-}
-
-pub fn split_rich_html_and_image_fallback(html: &str) -> (String, Option<String>) {
-    if let Some(start) = html.rfind(RICH_IMAGE_FALLBACK_PREFIX) {
-        let marker_start = start + RICH_IMAGE_FALLBACK_PREFIX.len();
-        if let Some(end_rel) = html[marker_start..].find(RICH_IMAGE_FALLBACK_SUFFIX) {
-            let marker_end = marker_start + end_rel;
-            let mut cleaned = String::with_capacity(html.len());
-            cleaned.push_str(&html[..start]);
-            cleaned.push_str(&html[marker_end + RICH_IMAGE_FALLBACK_SUFFIX.len()..]);
-            let payload = html[marker_start..marker_end].trim().to_string();
-            return (cleaned.trim().to_string(), Some(payload));
-        }
-    }
-    (html.to_string(), None)
-}
-
 pub fn externalize_rich_image_fallback(html: &str, data_dir: &std::path::Path) -> String {
     let (clean_html, payload_opt) = split_rich_html_and_image_fallback(html);
     let Some(payload) = payload_opt else {
@@ -522,8 +494,7 @@ pub fn externalize_rich_image_fallback(html: &str, data_dir: &std::path::Path) -
     }
 
     if let Some(saved_path) = save_image_to_file(&payload, data_dir) {
-        let base_html = if clean_html.trim().is_empty() { html } else { clean_html.as_str() };
-        return attach_rich_image_fallback(base_html, &saved_path);
+        return attach_rich_image_fallback(&clean_html, &saved_path);
     }
 
     html.to_string()

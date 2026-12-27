@@ -20,6 +20,9 @@ use tauri::Emitter;
 pub(crate) const APP_DISPLAY_NAME: &str = "空叶剪切板";
 
 fn main() {
+    if let Some(code) = app::commands::startup_elevation::handle_args() {
+        std::process::exit(code);
+    }
     let _ = dotenvy::dotenv();
 
     let app = tauri::Builder::default()
@@ -129,10 +132,8 @@ fn main() {
             app::commands::open_file_with_default_app,
             app::commands::open_file_location,
             app::commands::set_data_path,
-            app::commands::toggle_autostart,
-            app::commands::is_autostart_enabled,
-            app::commands::set_autostart_admin,
-            app::commands::is_autostart_admin_enabled,
+            app::commands::get_autostart_mode,
+            app::commands::set_autostart_mode,
             app::commands::get_installer_language,
             app::commands::set_windows_clipboard_history,
             app::commands::get_windows_clipboard_history,

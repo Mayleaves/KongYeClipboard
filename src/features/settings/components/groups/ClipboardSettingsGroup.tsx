@@ -24,7 +24,7 @@ interface ClipboardSettingsGroupProps {
     setPersistentLimitEnabled: (val: boolean) => void;
     persistentLimit: number;
     setPersistentLimit: (val: number) => void;
-    saveAppSetting: (key: string, val: string) => void;
+    saveAppSetting: (key: string, val: string) => Promise<boolean>;
     deduplicate: boolean;
     setDeduplicate: (val: boolean) => void;
     captureFiles: boolean;
@@ -75,7 +75,7 @@ interface ClipboardSettingsGroupProps {
     isRecording: boolean;
     setIsRecording: (val: boolean) => void;
     hotkeyParts: string[];
-    updateHotkey: (key: string) => void;
+    updateHotkey: (key: string) => Promise<boolean>;
     hotkey: string;
     appSettings: Record<string, string>;
 }
@@ -203,35 +203,33 @@ const ClipboardSettingsGroup = (props: ClipboardSettingsGroupProps) => {
 
     const changeWinV = async (enabled: boolean) => {
         const previous = props.appSettings["app.pre_win_v_hotkey"];
-        const restored = previous && previous !== "Win+V" ? previous : "Alt+C";
+        const restored = previous !== undefined && previous !== "Win+V" ? previous : "Alt+C";
         const target = enabled ? "Win+V" : restored;
         if (props.checkHotkeyConflict(target, "main")) return;
         setIsRecording(false);
-        props.setRegistryWinVEnabled(enabled);
-        try {
-            await invoke("save_setting", { key: "app.use_win_v_shortcut", value: String(enabled) });
-            if (enabled && props.hotkey && props.hotkey !== "Win+V") {
-                await props.saveAppSetting("pre_win_v_hotkey", props.hotkey);
-            }
-            await props.updateHotkey(target);
-        } catch {
-            props.setRegistryWinVEnabled(!enabled);
-            reportFailure();
+        if (enabled && props.hotkey !== "Win+V") {
+            if (!await props.saveAppSetting("pre_win_v_hotkey", props.hotkey)) return;
+        }
+        // The previous shortcut may now be in use by another application.
+        if (!await props.updateHotkey(target)) return;
+        if (await props.saveAppSetting("use_win_v_shortcut", String(enabled))) {
+            props.setRegistryWinVEnabled(enabled);
+        } else {
+            await props.updateHotkey(props.hotkey);
         }
     };
 
     const privacyDetails = (
         key: string, open: boolean, setOpen: (value: boolean) => void, children: ReactNode
     ) => (
-        <div className="setting-item column" data-setting={key}>
-            <div className="clipboard-privacy-header">
+        <div className="setting-item column pref-disclosure" data-setting={key}>
+            <button type="button" className="pref-section clipboard-privacy-header"
+                aria-expanded={open} aria-controls={`setting-details-${key}`}
+                {...settingLabels(key)} onClick={() => setOpen(!open)}>
                 <LabelWithHint hintKey={key} />
-                <button type="button" className="btn-icon" aria-expanded={open}
-                    {...settingLabels(key)} onClick={() => setOpen(!open)}>
-                    {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-                </button>
-            </div>
-            {open && children}
+                {open ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}
+            </button>
+            <div id={`setting-details-${key}`} hidden={!open}>{open && children}</div>
         </div>
     );
 

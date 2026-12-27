@@ -1,4 +1,5 @@
 // Clipboard operations module
+use crate::domain::rich_image::split_rich_html_and_image_fallback;
 use crate::app_state::{SettingsState, SessionHistory};
 use crate::database::DbState;
 use crate::infrastructure::repository::settings_repo::SettingsRepository;
@@ -26,9 +27,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible, IsIconic,
     SetForegroundWindow,
 };
-
-const RICH_IMAGE_FALLBACK_PREFIX: &str = "<!--WINPASTE_RICH_IMAGE:";
-const RICH_IMAGE_FALLBACK_SUFFIX: &str = "-->";
 
 /// Marker appended by the backend when a list payload truncates long text
 /// (see get_clipboard_history / search_clipboard_history).
@@ -127,26 +125,6 @@ fn set_clipboard_files_with_self_skip_hash(win_paths: Vec<String>) -> AppResult<
             })?;
     }
     Ok(())
-}
-
-pub(super) fn split_rich_html_and_image_fallback(html: &str) -> (String, Option<String>) {
-    if let Some(start) = html.rfind(RICH_IMAGE_FALLBACK_PREFIX) {
-        let marker_start = start + RICH_IMAGE_FALLBACK_PREFIX.len();
-        if let Some(end_rel) = html[marker_start..].find(RICH_IMAGE_FALLBACK_SUFFIX) {
-            let marker_end = marker_start + end_rel;
-            let mut cleaned = String::with_capacity(html.len());
-            cleaned.push_str(&html[..start]);
-            cleaned.push_str(&html[marker_end + RICH_IMAGE_FALLBACK_SUFFIX.len()..]);
-
-            let payload = html[marker_start..marker_end].trim();
-            if payload.is_empty() {
-                return (cleaned.trim().to_string(), None);
-            }
-            // Accept both data URL fallback and persisted local file path fallback.
-            return (cleaned.trim().to_string(), Some(payload.to_string()));
-        }
-    }
-    (html.to_string(), None)
 }
 
 fn resolve_rich_image_fallback_bytes(payload: &str) -> Option<Vec<u8>> {
@@ -444,7 +422,7 @@ async fn restore_focus_before_paste(_app_handle: &tauri::AppHandle) -> AppResult
             let finished_worker = finished.clone();
 
             let spawned = std::thread::Builder::new()
-                .name("winpaste-focus-restore".to_string())
+                .name("KongYeClipboard-focus-restore".to_string())
                 .spawn(move || {
                     unsafe { force_foreground_sync(fg_raw, target_raw) };
                     finished_worker.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -641,13 +619,7 @@ async fn copy_content_to_system_clipboard(
             if let Some(html) = html_content {
                 if paste_with_format {
                     let (clean_html, fallback_image_data_url) = split_rich_html_and_image_fallback(html);
-                    let html_for_paste = if clean_html.trim().is_empty() {
-                        html
-                    } else {
-                        clean_html.as_str()
-                    };
-                    let cf_html = generate_cf_html(html_for_paste);
-
+                    let cf_html = generate_cf_html(&clean_html);
                     if let Some(payload) = fallback_image_data_url {
                         if let Some(bytes) = resolve_rich_image_fallback_bytes(&payload) {
                             let (primary_hash, _secondary_hash) = copy_image_bytes_to_clipboard(bytes, current_time)?;

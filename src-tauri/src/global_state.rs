@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, AtomicPtr
 
 #[derive(Debug, Clone)]
 pub enum InputEvent {
+    CancelRecording,
     Keyboard {
         vk_code: u32,
         is_down: bool,

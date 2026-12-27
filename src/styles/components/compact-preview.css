@@ -8,7 +8,6 @@ body.compact-preview #root,
 }
 
 .compact-preview-window.app-container {
-    background: var(--bg-content);
     width: max-content;
     min-width: var(--preview-min-width, 320px);
     max-width: min(420px, var(--preview-max-width, 560px));

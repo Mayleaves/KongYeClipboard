@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { readPanelPreference, savePanelPreference } from "../lib/panelPreferences";
 import { useSettingsStore } from "../store/settingsStore";
 import type { Locale } from "../../shared/types";
 
@@ -18,12 +19,8 @@ export const useSettingsInit = () => {
   useEffect(() => {
     let disposed = false;
 
-    try {
-      const storedCompactMode = localStorage.getItem('winpaste_compact_mode');
-      if (storedCompactMode && !disposed) {
-        setCompactMode(storedCompactMode === 'true');
-      }
-    } catch (e) {}
+    const storedCompactMode = readPanelPreference("compact_mode");
+    if (storedCompactMode) setCompactMode(storedCompactMode === "true");
 
     invoke<Record<string, string>>("get_settings")
       .then((res) => {
@@ -32,10 +29,12 @@ export const useSettingsInit = () => {
         setSettings(res);
         setAppSettings(res);
 
-        if (res["app.hotkey"]) setHotkey(res["app.hotkey"]);
-        if (res["app.compact_mode"]) {
-            setCompactMode(res["app.compact_mode"] === 'true');
-            try { localStorage.setItem('winpaste_compact_mode', res["app.compact_mode"]); } catch(e) {}
+        if (res["app.hotkey"] !== undefined) setHotkey(res["app.hotkey"]);
+        // Older profiles may have only the WebView preference. A fresh or
+        // reset database has an explicit value that supersedes either cache.
+        if (res["app.compact_mode"] !== undefined) {
+          setCompactMode(res["app.compact_mode"] === 'true');
+          savePanelPreference("compact_mode", res["app.compact_mode"]);
         }
         if (res["app.sticky_enabled"]) setStickyEnabled(res["app.sticky_enabled"] === "true");
         if (res["app.color_mode"]) {

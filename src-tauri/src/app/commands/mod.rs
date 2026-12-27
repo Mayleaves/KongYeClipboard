@@ -2,7 +2,12 @@ pub mod history_cmd;
 pub mod settings_cmd;
 pub mod tag_color_cmd;
 pub mod system_cmd;
+pub(crate) mod startup_elevation;
 pub mod ui_cmd;
+#[cfg(windows)]
+pub(crate) mod window_frame;
+#[cfg(windows)]
+mod window_shadow;
 pub mod hotkey_cmd;
 pub mod clipboard_cmd;
 pub mod update_cmd;

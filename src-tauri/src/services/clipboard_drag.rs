@@ -1,6 +1,7 @@
 //! Drag a history entry out of the panel without replacing the system clipboard.
 use super::clipboard::derive_rich_text_content;
-use super::clipboard_ops::{generate_cf_html, split_rich_html_and_image_fallback};
+use super::clipboard_ops::generate_cf_html;
+use crate::domain::rich_image::split_rich_html_and_image_fallback;
 use crate::app::commands::file_cmd::image_ext_from_bytes;
 use crate::app::window_manager::hide_window_no_restore;
 use crate::app_state::SessionHistory;
@@ -273,7 +274,9 @@ mod tests {
         assert_eq!(data.formats[0], (CF_UNICODETEXT.0, utf16_bytes(&"空叶🌿\r\n".repeat(1000))));
         round_trip(&data);
 
-        let html = "<b>测试</b><!--WINPASTE_RICH_IMAGE:private-->".to_owned();
+        let html = crate::domain::rich_image::attach_rich_image_fallback(
+            "<b>测试</b><!--WINPASTE_RICH_IMAGE:private-->", "private-new.png",
+        );
         let rich = prepare("测试".into(), "rich_text", Some(html)).unwrap();
         assert_eq!(rich.formats.len(), 2);
         let fragment = std::str::from_utf8(&rich.formats[1].1).unwrap();

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-WinPaste 是一个 Windows 剪贴板增强工具，基于 **Tauri v2**（Rust 后端 + React/TypeScript 前端）。它替代系统自带的 `Win+V` 剪贴板历史，在光标位置弹出一个轻量、不抢焦点的面板。
+KongYeClipboard 是一个 Windows 剪贴板增强工具，基于 **Tauri v2**（Rust 后端 + React/TypeScript 前端）。它替代系统自带的 `Win+V` 剪贴板历史，在光标位置弹出一个轻量、不抢焦点的面板。
 
 ## 构建与运行
 

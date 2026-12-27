@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Dispatch, SetStateAction } from "react";
@@ -21,7 +21,13 @@ function backFromTags() {
 
 function backFromSettings() {
   const ui = useUIStore.getState();
-  if (ui.isRecording || ui.isRecordingSequential || ui.isRecordingRich || ui.isRecordingSearch) return;
+  if (ui.isRecording || ui.isRecordingSequential || ui.isRecordingRich || ui.isRecordingSearch) {
+    // WebView-only fallback if the hook has not entered recording mode yet.
+    useUIStore.setState({
+      isRecording: false, isRecordingSequential: false, isRecordingRich: false, isRecordingSearch: false
+    });
+    return;
+  }
   if (ui.showAppSelector) return ui.setShowAppSelector(null);
   const overlay = document.querySelector<HTMLElement>(".modal-overlay");
   if (overlay) { overlay.click(); return; }
@@ -81,8 +87,11 @@ export const useKeyboardNavigation = ({
   useEffect(() => { selectedIndexRef.current = selectedIndex; }, [selectedIndex]);
   useEffect(() => { isKeyboardModeRef.current = isKeyboardMode; }, [isKeyboardMode]);
   useEffect(() => { historyRef.current = filteredHistory; }, [filteredHistory]);
-  useEffect(() => { showSettingsRef.current = showSettings; }, [showSettings]);
-  useEffect(() => { showTagManagerRef.current = showTagManager; }, [showTagManager]);
+  useLayoutEffect(() => {
+    showSettingsRef.current = showSettings;
+    showTagManagerRef.current = showTagManager;
+    if (showSettings || showTagManager) pendingImePasteRef.current = null;
+  }, [showSettings, showTagManager]);
   useEffect(() => { editingTagsIdRef.current = editingTagsId; }, [editingTagsId]);
 
   // 输入法上屏完成后，补发那次被 IME 吞掉的粘贴。
@@ -174,6 +183,7 @@ export const useKeyboardNavigation = ({
       }
 
       if (action === "enter") {
+        if (document.activeElement?.matches(".pinned-disclosure")) return;
         // 搜索框聚焦时，只有输入法组合期间的 Enter 才放行给 IME；
         // 非组合状态（例如搜索完选好条目后）按 Enter 应该正常粘贴。
         if (
@@ -286,6 +296,7 @@ export const useKeyboardNavigation = ({
       // 1. Basic bypass conditions
       const isEscape = e.key === "Escape" || e.keyCode === 27;
       const isEnter = e.key === "Enter" || e.keyCode === 13;
+      if (isEnter && activeEl?.matches(".pinned-disclosure")) return;
       const isArrowUp = e.key === "ArrowUp" || e.key === "Up" || e.keyCode === 38;
       const isArrowDown = e.key === "ArrowDown" || e.key === "Down" || e.keyCode === 40;
       const isTab = e.key === "Tab" || e.keyCode === 9;
@@ -344,6 +355,7 @@ export const useKeyboardNavigation = ({
         }
         if (isEscape && !e.isComposing && e.keyCode !== 229) {
           if (showSettingsRef.current) {
+            if (ui.showAppSelector) e.preventDefault();
             if (!e.repeat) backFromSettings();
           } else if (!e.repeat) {
             e.preventDefault();

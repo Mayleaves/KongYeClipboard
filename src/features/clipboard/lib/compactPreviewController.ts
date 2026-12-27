@@ -9,6 +9,7 @@ import {
     monitorFromPoint
 } from "@tauri-apps/api/window";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { useSettingsStore } from "../../../shared/store/settingsStore";
 import type { Locale } from "../../../shared/types";
 
 export type CompactPreviewPayload = {
@@ -23,7 +24,8 @@ export type CompactPreviewPayload = {
     timestamp?: number;
     language?: Locale;
     vibrancyEnabled?: boolean;
-    showAppBorder?: boolean;
+    windowShadowEnabled?: boolean;
+    windows10?: boolean;
     windows11?: boolean;
     colorMode?: "light" | "dark";
     richTextSnapshotPreview?: boolean;
@@ -181,6 +183,10 @@ class CompactPreviewController {
     private requestSeq = 0;
     private readyRequestId = 0;
     private readyWaiters = new Map<number, { resolve: (size: { width: number; height: number } | null) => void }>();
+    private hover: { owner: string; start: (current: () => boolean) => void } | null = null;
+    private hoverTimer: ReturnType<typeof setTimeout> | null = null;
+    private hoverVersion = 0;
+    private resumeHoverAt = 0;
     private leaveTimer: ReturnType<typeof setTimeout> | null = null;
 
     keepOpen(owner?: string) {
@@ -191,6 +197,7 @@ class CompactPreviewController {
 
     // Allow crossing the gap to scroll the preview or copy recognized text.
     leave(owner?: string) {
+        if (owner) this.cancelHover(owner);
         if (!this.pending || (owner && owner !== this.owner)) return;
         // Nothing to cross over to during a cold start. Invalidate the
         // request now so a late mount cannot flash after the pointer left.
@@ -549,11 +556,40 @@ class CompactPreviewController {
         if (await getCurrentWindow().isVisible()) await this.warmUp();
     }
 
-    beginHover() {
-        // Begin mounting in parallel with the hover delay, and shorten the
-        // delay for adjacent rows while the same window stays visible.
+    beginHover(owner: string, start: (current: () => boolean) => void) {
+        this.keepOpen(owner);
+        this.hover = { owner, start };
         if (!this.window) void this.warmUp().catch(() => {});
-        return this.shown ? 55 : 100;
+        this.scheduleHover();
+    }
+
+    private cancelHover(owner?: string) {
+        if (owner && this.hover?.owner !== owner) return;
+        if (this.hoverTimer !== null) clearTimeout(this.hoverTimer);
+        this.hoverTimer = null;
+        this.hover = null;
+        this.hoverVersion++;
+    }
+
+    private scheduleHover() {
+        const hover = this.hover;
+        if (!hover) return;
+        if (this.hoverTimer !== null) clearTimeout(this.hoverTimer);
+        // Invalidate slow image loads as soon as a new wheel event arrives.
+        const version = ++this.hoverVersion;
+        const delay = Math.max(this.shown ? 55 : 100, this.resumeHoverAt - performance.now());
+        this.hoverTimer = setTimeout(() => {
+            this.hoverTimer = null;
+            if (version === this.hoverVersion) hover.start(() => version === this.hoverVersion);
+        }, delay);
+    }
+
+    // Wheel also fires at the ends of the list. Scroll covers inertia and
+    // virtual rows moving underneath an otherwise stationary pointer.
+    pauseForScroll() {
+        this.resumeHoverAt = performance.now() + 500;
+        if (this.pending || this.shown || this.owner) void this.dismiss();
+        this.scheduleHover();
     }
 
     private async warmUp() {
@@ -608,18 +644,25 @@ class CompactPreviewController {
             });
         }
 
-        const classes = document.documentElement.classList;
-        const preview = {
-            ...payload,
-            ...boundsPayload,
-            vibrancyEnabled: !classes.contains("vibrancy-disabled"),
-            showAppBorder: !classes.contains("hide-app-border"),
-            windows11: classes.contains("windows-11")
+        // Read the requested settings again on retry. The main window can be
+        // temporarily opaque while waiting for its own native backdrop.
+        const preview = (id: number) => {
+            const classes = document.documentElement.classList;
+            const { windowShadowEnabled, vibrancyEnabled } = useSettingsStore.getState();
+            return {
+                ...payload,
+                ...boundsPayload,
+                requestId: id,
+                windowShadowEnabled,
+                vibrancyEnabled,
+                windows10: classes.contains("windows-10"),
+                windows11: classes.contains("windows-11")
+            };
         };
         const sizePromise = this.waitForReady(requestId, 700);
         let emitOk = true;
         try {
-            await previewWindow.emitTo(PREVIEW_WINDOW_LABEL, "compact-preview-update", { ...preview, requestId });
+            await previewWindow.emitTo(PREVIEW_WINDOW_LABEL, "compact-preview-update", preview(requestId));
         } catch {
             emitOk = false;
             this.window = null;
@@ -641,7 +684,7 @@ class CompactPreviewController {
                 this.readyRequestId = retryRequestId;
                 const retryPromise = this.waitForReady(retryRequestId, 1500);
                 try {
-                    await freshWindow.emitTo(PREVIEW_WINDOW_LABEL, "compact-preview-update", { ...preview, requestId: retryRequestId });
+                    await freshWindow.emitTo(PREVIEW_WINDOW_LABEL, "compact-preview-update", preview(retryRequestId));
                 } catch {
                     // Fall through to the default-size fallback below.
                 }
@@ -681,7 +724,12 @@ class CompactPreviewController {
         }
     }
 
-    async hide(owner?: string): Promise<void> {
+    hide(owner?: string): Promise<void> {
+        this.cancelHover(owner);
+        return this.dismiss(owner);
+    }
+
+    private async dismiss(owner?: string): Promise<void> {
         // 归属保护:虚拟列表 unmount / 相邻条目 leave 时,不要把别的条目正在展示的预览关掉
         if (owner && this.owner !== owner) return;
         this.keepOpen();

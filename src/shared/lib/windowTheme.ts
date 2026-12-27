@@ -2,26 +2,38 @@ import { invoke } from "@tauri-apps/api/core";
 
 // Each WebView has its own document and native background. Keep the shell
 // opaque until Windows confirms that a backdrop is available for this window.
-let lastTheme = "";
+export interface WindowAppearance {
+    colorMode: "dark" | "light";
+    windowShadowEnabled: boolean;
+    vibrancyEnabled: boolean;
+}
 
-export function applyWindowTheme(colorMode: "dark" | "light", showAppBorder: boolean, vibrancyEnabled: boolean) {
-    const key = [colorMode, showAppBorder, vibrancyEnabled].join("/");
-    if (key === lastTheme) return;
-    lastTheme = key;
+let lastTheme: WindowAppearance | undefined;
+
+export function applyWindowTheme({ colorMode, windowShadowEnabled, vibrancyEnabled }: WindowAppearance) {
+    if (lastTheme?.colorMode === colorMode && lastTheme.windowShadowEnabled === windowShadowEnabled
+        && lastTheme.vibrancyEnabled === vibrancyEnabled) return;
+
+    const previous = lastTheme;
+    const request = { colorMode, windowShadowEnabled, vibrancyEnabled };
+    lastTheme = request;
     const elements = [document.documentElement, document.body];
     for (const element of elements) {
         element.classList.add("theme-fluent");
         element.classList.toggle("light-mode", colorMode === "light");
         element.classList.toggle("dark-mode", colorMode === "dark");
-        element.classList.toggle("hide-app-border", !showAppBorder);
-        element.classList.add("vibrancy-disabled");
+        if (!vibrancyEnabled || !previous?.vibrancyEnabled || previous.colorMode !== colorMode) {
+            element.classList.add("vibrancy-disabled");
+        }
     }
-    void invoke<boolean>("set_theme", { theme: "fluent", colorMode, showAppBorder, vibrancyEnabled })
+    void invoke<boolean>("set_theme", { theme: "fluent", ...request })
         .then(applied => {
-            if (lastTheme !== key || !applied || !vibrancyEnabled) return;
-            for (const element of elements) element.classList.remove("vibrancy-disabled");
+            if (lastTheme !== request) return;
+            for (const element of elements) element.classList.toggle("vibrancy-disabled", !applied || !vibrancyEnabled);
         })
         .catch(() => {
-            if (lastTheme === key) lastTheme = "";
+            if (lastTheme !== request) return;
+            lastTheme = undefined;
+            for (const element of elements) element.classList.add("vibrancy-disabled");
         });
 }

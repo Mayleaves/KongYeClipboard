@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect } from "react";
 import { applyWindowTheme } from "../lib/windowTheme";
 import { invoke } from "@tauri-apps/api/core";
-import { emit } from "@tauri-apps/api/event";
+import { emit, emitTo } from "@tauri-apps/api/event";
 type PlatformInfo = {
   platform: string;
   is_windows_10: boolean;
@@ -9,7 +9,7 @@ type PlatformInfo = {
 };
 
 interface UseSettingsApplyOptions {
-  showAppBorder: boolean;
+  windowShadowEnabled: boolean;
   compactMode: boolean;
   settingsLoaded: boolean;
   clipboardItemFontSize: number;
@@ -19,7 +19,7 @@ interface UseSettingsApplyOptions {
 }
 
 export const useSettingsApply = ({
-  showAppBorder,
+  windowShadowEnabled,
   compactMode,
   settingsLoaded,
   clipboardItemFontSize,
@@ -36,10 +36,12 @@ export const useSettingsApply = ({
     let disposed = false;
 
     const updateColorMode = () => {
-      const actualMode = colorMode === 'system'
+      const actualMode: "light" | "dark" = colorMode === 'system'
         ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
         : colorMode;
-      applyWindowTheme(actualMode, showAppBorder, vibrancyEnabled);
+      const appearance = { colorMode: actualMode, windowShadowEnabled, vibrancyEnabled };
+      applyWindowTheme(appearance);
+      void emitTo("compact-preview", "compact-preview-theme", appearance).catch(() => {});
 
       // Notify sticky windows of the theme change
       emit("theme-changed", { colorMode: actualMode }).catch(() => {});
@@ -82,7 +84,7 @@ export const useSettingsApply = ({
       disposed = true;
       mediaQuery.removeEventListener('change', listener);
     };
-  }, [showAppBorder, compactMode, settingsLoaded, vibrancyEnabled, colorMode]);
+  }, [windowShadowEnabled, compactMode, settingsLoaded, vibrancyEnabled, colorMode]);
 
   useEffect(() => {
     if (!settingsLoaded) return;

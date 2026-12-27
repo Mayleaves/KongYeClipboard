@@ -146,17 +146,7 @@ fn update_run(enabled: bool, migrate_only: bool) -> std::io::Result<()> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn toggle_autostart(enabled: bool) -> AppResult<()> {
-    if enabled && is_autostart_admin_enabled() {
-        return Err(AppError::Validation("请先关闭管理员开机自启动".into()));
-    }
-    update_run(enabled, false)?;
-    Ok(())
-}
-
-#[tauri::command]
-pub fn is_autostart_enabled() -> AppResult<bool> {
+fn is_autostart_enabled() -> AppResult<bool> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let Some(key) = optional(RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN_KEY))?
         else { return Ok(false) };
@@ -164,8 +154,16 @@ pub fn is_autostart_enabled() -> AppResult<bool> {
 }
 
 fn run_schtasks_silent(args: &[&str]) -> std::io::Result<std::process::Output> {
-    use std::os::windows::process::CommandExt;
-    std::process::Command::new("schtasks")
+    use std::os::windows::{ffi::OsStringExt, process::CommandExt};
+    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+    // Resolve the system utility independently of the app folder and PATH,
+    // including when Windows has elevated this one operation.
+    let mut dir = [0u16; 260];
+    let len = unsafe { GetSystemDirectoryW(Some(&mut dir)) } as usize;
+    if len == 0 { return Err(std::io::Error::last_os_error()); }
+    if len >= dir.len() { return Err(std::io::Error::other("System directory is too long")); }
+    let system = std::path::PathBuf::from(std::ffi::OsString::from_wide(&dir[..len]));
+    std::process::Command::new(system.join("schtasks.exe"))
         .args(args)
         .creation_flags(0x08000000) // CREATE_NO_WINDOW
         .output()
@@ -188,13 +186,11 @@ fn delete_task(name: &str) -> AppResult<()> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn is_autostart_admin_enabled() -> bool {
+fn is_autostart_admin_enabled() -> bool {
     std::iter::once(crate::APP_DISPLAY_NAME).chain(OLD_NAMES).any(task_exists)
 }
 
-#[tauri::command]
-pub fn set_autostart_admin(enabled: bool) -> AppResult<()> {
+fn set_autostart_admin(enabled: bool) -> AppResult<()> {
     if !enabled {
         for name in OLD_NAMES { delete_task(name)?; }
         return delete_task(crate::APP_DISPLAY_NAME);
@@ -221,6 +217,134 @@ pub fn set_autostart_admin(enabled: bool) -> AppResult<()> {
         return Err(err);
     }
     Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AutostartMode {
+    Off,
+    Normal,
+    Admin,
+}
+
+fn read_autostart_mode() -> AppResult<AutostartMode> {
+    Ok(if is_autostart_admin_enabled() {
+        AutostartMode::Admin
+    } else if is_autostart_enabled()? {
+        AutostartMode::Normal
+    } else {
+        AutostartMode::Off
+    })
+}
+
+#[tauri::command]
+pub async fn get_autostart_mode() -> AppResult<AutostartMode> {
+    tauri::async_runtime::spawn_blocking(read_autostart_mode)
+        .await.map_err(|err| AppError::Internal(err.to_string()))?
+}
+
+// Admin registration creates the task before removing Run. In the other
+// direction, prepare Run first so a failed change leaves a working startup.
+fn switch_registration(
+    mode: AutostartMode,
+    run: bool,
+    admin: bool,
+    mut set_run: impl FnMut(bool) -> AppResult<()>,
+    set_admin: impl FnOnce(bool) -> AppResult<()>,
+) -> AppResult<()> {
+    if mode == AutostartMode::Admin {
+        return if admin { set_run(false) } else { set_admin(true) };
+    }
+    let want_run = mode == AutostartMode::Normal;
+    if run != want_run {
+        set_run(want_run)?;
+    }
+    if admin {
+        if let Err(err) = set_admin(false) {
+            if run != want_run { set_run(run)?; }
+            return Err(err);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn apply_autostart_mode(mode: AutostartMode) -> AppResult<()> {
+    let run = is_autostart_enabled()?;
+    let admin = is_autostart_admin_enabled();
+    if (admin || mode == AutostartMode::Admin) && !check_is_admin() {
+        return Err(AppError::Validation("autostart_requires_admin".into()));
+    }
+    switch_registration(mode, run, admin,
+        |enabled| update_run(enabled, false).map_err(AppError::from),
+        set_autostart_admin)
+}
+
+#[tauri::command]
+pub async fn set_autostart_mode(app: AppHandle, mode: AutostartMode) -> AppResult<AutostartMode> {
+    use crate::infrastructure::repository::settings_repo::SettingsRepository;
+    static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = CHANGING.try_lock().map_err(|_| AppError::Validation("autostart_busy".into()))?;
+        if (mode == AutostartMode::Admin || is_autostart_admin_enabled()) && !check_is_admin() {
+            super::startup_elevation::request(mode)?;
+        } else {
+            apply_autostart_mode(mode)?;
+        }
+        let actual = read_autostart_mode()?;
+        if actual != mode {
+            return Err(AppError::Internal("autostart_apply_failed".into()));
+        }
+        // Keep the legacy startup reconciliation flag in sync only after
+        // Windows confirms the change. A declined UAC prompt leaves no intent.
+        app.state::<crate::database::DbState>().settings_repo.set(
+            "app.autostart_admin", if actual == AutostartMode::Admin { "true" } else { "false" }
+        )?;
+        Ok(actual)
+    }).await.map_err(|err| AppError::Internal(err.to_string()))?
+}
+
+#[cfg(test)]
+mod autostart_mode_tests {
+    use super::{switch_registration, AutostartMode::*};
+    use crate::error::AppError;
+    use std::cell::Cell;
+
+    #[test]
+    fn startup_defaults_only_apply_to_the_installed_app() {
+        let dir = std::path::Path::new(r"C:\Apps\Clipboard");
+        assert!(super::installed_copy(dir, false, r#""C:\Apps\Clipboard""#));
+        assert!(!super::installed_copy(dir, true, r"C:\Apps\Clipboard"));
+        assert!(!super::installed_copy(dir, false, r"C:\Other\Clipboard"));
+    }
+
+    #[test]
+    fn every_transition_selects_only_one_registration() {
+        for (r, a) in [(false, false), (true, false), (false, true), (true, true)] {
+            for mode in [Off, Normal, Admin] {
+                let run = Cell::new(r);
+                let admin = Cell::new(a);
+                switch_registration(mode, r, a,
+                    |enabled| { run.set(enabled); Ok(()) },
+                    |enabled| {
+                        if enabled { run.set(false); }
+                        admin.set(enabled);
+                        Ok(())
+                    }).unwrap();
+                assert_eq!((run.get(), admin.get()), (mode == Normal, mode == Admin));
+            }
+        }
+    }
+
+    #[test]
+    fn failed_task_deletion_rolls_back_run_and_failed_run_keeps_task() {
+        let mut writes = Vec::new();
+        let fail = |_| Err(AppError::IO("mock".into()));
+        assert!(switch_registration(Normal, false, true,
+            |on| { writes.push(on); Ok(()) }, fail).is_err());
+        assert_eq!(writes, [true, false]);
+        assert!(switch_registration(Normal, false, true, fail, |_| panic!("deleted task")).is_err());
+        assert!(switch_registration(Admin, true, false, |_| panic!("removed Run"), fail).is_err());
+    }
 }
 
 // Don't turn a disabled task back on, or rewrite unrelated/custom tasks.
@@ -261,6 +385,34 @@ mod startup_name_tests {
         let wide = enabled.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
         assert!(migratable_task(&wide));
         assert!(!migratable_task(enabled.replace("true", "false").as_bytes()));
+    }
+}
+
+// Both downloads use the same executable. Only opt in to normal startup
+// for the registered NSIS installation, never for an unpacked/portable copy.
+fn installed_copy(dir: &std::path::Path, portable: bool, location: &str) -> bool {
+    !portable && dir.as_os_str().eq_ignore_ascii_case(
+        std::ffi::OsStr::new(location.trim_matches('"')),
+    )
+}
+
+pub(crate) fn enable_default_startup() {
+    use winreg::{enums::*, RegKey};
+    let Ok(exe) = std::env::current_exe() else { return };
+    let Some(dir) = exe.parent() else { return };
+    let portable = cfg!(feature = "portable") || dir.join("data").is_dir();
+    let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{}", crate::APP_DISPLAY_NAME);
+    let installed = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().any(|root| {
+        RegKey::predef(root).open_subkey(&key)
+            .and_then(|key| key.get_value::<String, _>("InstallLocation"))
+            .is_ok_and(|location| installed_copy(dir, portable, &location))
+    });
+    // Existing registrations (including an administrator task) take priority.
+    // Do not run an elevation prompt as a side effect of initialization.
+    if installed && matches!(read_autostart_mode(), Ok(AutostartMode::Off)) {
+        if let Err(error) = update_run(true, false) {
+            crate::error!("Could not enable normal startup: {error}");
+        }
     }
 }
 
@@ -500,10 +652,8 @@ pub fn quit(app: AppHandle) {
 
 #[tauri::command]
 pub fn relaunch(app: AppHandle) {
-    use std::process::Command;
-    if let Ok(exe) = std::env::current_exe() { let _ = Command::new(exe).spawn(); }
     EXIT_REQUESTED.store(true, Ordering::Relaxed);
-    app.exit(0);
+    app.request_restart();
 }
 
 #[tauri::command]

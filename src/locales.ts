@@ -6,10 +6,12 @@ export const translations = {
 
     zh: {
         // App Selector
-        system_recommended: "✨ 系统推荐",
-        all_apps: "📂 所有应用",
+        system_recommended: "推荐应用",
+        all_apps: "所有应用",
+        app_picker_kind: "用于打开{kind}",
+        app_picker_empty: "未找到匹配的应用",
         searching_apps: "正在查询推荐应用...",
-        search_apps_placeholder: "搜索应用程序...",
+        search_apps_placeholder: "搜索应用名称或路径",
 
         // Header
         settings: "设置",
@@ -46,12 +48,13 @@ export const translations = {
         feedback: "问题反馈",
 
         // Settings - General
-        autostart: "开机自启动",
-        autostart_admin: "管理员权限开机自启动",
-        autostart_admin_hint: "开启后每次开机自动以管理员身份静默启动（仅在开启时授权一次 UAC，之后开机不再弹窗）。开启会同时关闭普通开机自启，并需要以管理员身份重启应用。",
-        autostart_admin_requires_admin: `开启此功能需要管理员权限。是否保存设置并立即以管理员身份重启 ${productName}？（重启后生效）`,
-        autostart_admin_disable_requires_admin: `关闭此功能同样需要管理员权限。是否保存设置并立即以管理员身份重启 ${productName}？（重启后生效）`,
-        autostart_admin_failed: "操作失败",
+        autostart: "开机自启",
+        autostart_off: "关闭",
+        autostart_normal: "普通自启",
+        autostart_admin: "管理员自启",
+        autostart_confirm: "更改管理员自启需要 Windows 授权。是否继续？",
+        autostart_error: "无法更改开机自启，请重试。",
+        autostart_account_mismatch: "请使用当前 Windows 账户授权。",
         silent_start: "静默启动",
         silent_start_hint: "启动后不显示主界面，仅可通过快捷键或托盘呼出",
         sound_effects: "按键音效",
@@ -255,8 +258,8 @@ export const translations = {
         mode_dark: "深色",
         compact_mode: "紧凑模式",
         compact_mode_hint: "开启后剪贴板列表显示更密集，可容纳更多条目，鼠标悬停可预览",
-        show_app_border: "显示应用边框",
-        show_app_border_hint: "关闭后主窗口边框变为透明",
+        window_shadow_enabled: "开启阴影",
+        window_shadow_enabled_hint: "在主窗口和悬停预览周围显示阴影。",
         show_source_app_icon: "显示来源应用图标",
         show_source_app_icon_hint: "关闭后不显示来源应用图标，改为显示剪贴板条目类型图标",
         emoji_panel_enabled: "表情包开关",
@@ -363,7 +366,7 @@ export const translations = {
 
         // Settings - Footer
         reset_defaults: "恢复初始设置",
-        reset_confirm: "确定要恢复初始设置吗？这会清除所有自定义快捷键和打开程序设置。",
+        reset_confirm: "恢复初始设置并重启空叶？自定义快捷键和打开方式会被重置。重启后用 Win+V 打开面板，敏感内容将不再遮挡。",
         check_update: "检查更新",
         checking: "检查中...",
         up_to_date: "已是最新版本",
@@ -410,7 +413,7 @@ export const translations = {
 
         // App Selector Modal
         select_app_title: "选择应用程序",
-        browse_file: "浏览文件...",
+        browse_file: "浏览文件",
         cancel: "取消",
         confirm: "确认",
         tags: "标签",
@@ -453,7 +456,7 @@ export const translations = {
         copy_failed: "复制失败: ",
         drag_failed: "无法拖出这条记录",
         open_failed: "打开失败: ",
-        reset_failed: "重置失败: ",
+        reset_failed: "恢复初始设置失败，请重试。",
         autostart_failed: "设置自启动失败: ",
         settings_loading: "设置加载中...",
         settings_load_failed: "设置加载失败，请重启应用后重试",
@@ -584,10 +587,12 @@ export const translations = {
     },
     en: {
         // App Selector
-        system_recommended: "✨ Recommended",
-        all_apps: "📂 All Apps",
+        system_recommended: "Recommended",
+        all_apps: "All apps",
+        app_picker_kind: "Open {kind} with",
+        app_picker_empty: "No matching apps",
         searching_apps: "Searching recommended apps...",
-        search_apps_placeholder: "Search applications...",
+        search_apps_placeholder: "Search by name or path",
         vibrancy_enabled: "Enable Vibrancy",
         clear_history_title: "Clear History?",
         clear_history_confirm: "Are you sure you want to clear history? Pinned and tagged items will be preserved.",
@@ -632,12 +637,13 @@ export const translations = {
         feedback: "Feedback",
 
         // Settings - General
-        autostart: "Launch at Startup",
-        autostart_admin: "Launch at Startup as Administrator",
-        autostart_admin_hint: `When enabled, ${productName} starts silently with administrator privileges at every logon (UAC is requested only once when enabling; no prompt afterwards). Enabling disables normal startup and requires restarting the app as administrator.`,
-        autostart_admin_requires_admin: `Enabling this feature requires administrator privileges. Save the setting and restart ${productName} as administrator now? (Takes effect after restart)`,
-        autostart_admin_disable_requires_admin: `Disabling this feature also requires administrator privileges. Save the setting and restart ${productName} as administrator now? (Takes effect after restart)`,
-        autostart_admin_failed: "Operation failed",
+        autostart: "Start at sign-in",
+        autostart_off: "Off",
+        autostart_normal: "Standard",
+        autostart_admin: "Administrator",
+        autostart_confirm: "Windows needs your approval to change administrator startup. Continue?",
+        autostart_error: "Could not change startup mode. Try again.",
+        autostart_account_mismatch: "Approve the change with the current Windows account.",
         silent_start: "Silent Start",
         silent_start_hint: "Don't show the main window on startup, only show via hotkey or tray",
         sound_effects: "Sound Effects",
@@ -845,8 +851,8 @@ export const translations = {
         mode_dark: "Dark",
         compact_mode: "Compact Mode",
         compact_mode_hint: "When enabled, clipboard list displays more densely with more entries visible. Hover to preview.",
-        show_app_border: "Show App Border",
-        show_app_border_hint: "Make the main window border transparent when disabled.",
+        window_shadow_enabled: "Enable window shadows",
+        window_shadow_enabled_hint: "Show shadows around the main window and hover previews.",
         show_source_app_icon: "Show Source App Icon",
         show_source_app_icon_hint: "When disabled, hide the source app icon and show the clipboard item type icon instead.",
         emoji_panel_enabled: "Stickers Toggle",
@@ -952,7 +958,7 @@ export const translations = {
 
         // Settings - Footer
         reset_defaults: "Reset to Defaults",
-        reset_confirm: "Are you sure? This will clear all custom hotkeys and app settings.",
+        reset_confirm: "Reset settings and restart the app? This resets custom shortcuts and default apps. Win+V will open the panel and sensitive content will be visible.",
         check_update: "Check for Updates",
         checking: "Checking...",
         up_to_date: "Up to date",
@@ -999,7 +1005,7 @@ export const translations = {
 
         // App Selector Modal
         select_app_title: "Select Application",
-        browse_file: "Browse File...",
+        browse_file: "Browse",
         cancel: "Cancel",
         confirm: "Confirm",
         tags: "Tags",
@@ -1041,7 +1047,7 @@ export const translations = {
         copy_failed: "Copy failed: ",
         drag_failed: "Could not drag this item",
         open_failed: "Open failed: ",
-        reset_failed: "Reset failed: ",
+        reset_failed: "Could not reset settings. Please try again.",
         autostart_failed: "Autostart setup failed: ",
         settings_loading: "Loading settings...",
         settings_load_failed: "Settings failed to load. Please restart the app and try again.",
@@ -1162,12 +1168,14 @@ export const translations = {
         hotkey_conflict_toast: "Hotkey Conflict: This key is already assigned to \"{name}\". Please use a different one.",
     },
     tw: {
-        pinned_items_title: "置顶记录",
+        pinned_items_title: "釘選紀錄",
         // App Selector
-        system_recommended: "✨ 系統推薦",
-        all_apps: "📂 所有應用",
+        system_recommended: "推薦應用",
+        all_apps: "所有應用",
+        app_picker_kind: "用於開啟{kind}",
+        app_picker_empty: "找不到符合的應用程式",
         searching_apps: "正在查詢推薦應用...",
-        search_apps_placeholder: "搜尋應用程式...",
+        search_apps_placeholder: "搜尋應用程式名稱或路徑",
 
         // Header
         settings: "設定",
@@ -1204,12 +1212,13 @@ export const translations = {
         feedback: "問題回饋",
 
         // Settings - General
-        autostart: "開機自啟動",
-        autostart_admin: "管理員權限開機自啟動",
-        autostart_admin_hint: "開啟後每次開機自動以管理員身份靜默啟動（僅在開啟時授權一次 UAC，之後開機不再彈窗）。開啟會同時關閉普通開機自啟動，並需要以管理員身份重啟應用。",
-        autostart_admin_requires_admin: `開啟此功能需要管理員權限。是否儲存設定並立即以管理員身份重啟 ${productName}？（重啟後生效）`,
-        autostart_admin_disable_requires_admin: `關閉此功能同樣需要管理員權限。是否儲存設定並立即以管理員身份重啟 ${productName}？（重啟後生效）`,
-        autostart_admin_failed: "操作失敗",
+        autostart: "開機自動啟動",
+        autostart_off: "關閉",
+        autostart_normal: "一般自啟",
+        autostart_admin: "管理員自啟",
+        autostart_confirm: "變更管理員自啟需要 Windows 授權。要繼續嗎？",
+        autostart_error: "無法變更開機自動啟動，請再試一次。",
+        autostart_account_mismatch: "請使用目前的 Windows 帳戶授權。",
         silent_start: "靜默啟動",
         silent_start_hint: "啟動後不顯示主界面，僅可透過快速鍵或託盤呼出",
         sound_effects: "按鍵音效",
@@ -1413,8 +1422,8 @@ export const translations = {
         mode_dark: "深色",
         compact_mode: "緊湊模式",
         compact_mode_hint: "啟用後剪貼簿列表顯示更密集，可容納更多條目，滑鼠懸停可預覽",
-        show_app_border: "顯示應用邊框",
-        show_app_border_hint: "關閉後主視窗邊框變為透明",
+        window_shadow_enabled: "開啟陰影",
+        window_shadow_enabled_hint: "在主視窗和懸停預覽周圍顯示陰影。",
         show_source_app_icon: "顯示來源應用圖標",
         show_source_app_icon_hint: "關閉後不顯示來源應用圖標，改為顯示剪貼簿條目類型圖標",
         emoji_panel_enabled: "表情包開關",
@@ -1520,7 +1529,7 @@ export const translations = {
 
         // Settings - Footer
         reset_defaults: "恢復初始設定",
-        reset_confirm: "確定要恢復初始設定嗎？這會清除所有自定義快速鍵和開啟程式設定。",
+        reset_confirm: "恢復初始設定並重新啟動空葉？自訂快速鍵和開啟方式將會重設。重新啟動後可用 Win+V 開啟面板，敏感內容將不再遮蔽。",
         check_update: "檢查更新",
         checking: "檢查中...",
         up_to_date: "已是最新版本",
@@ -1567,7 +1576,7 @@ export const translations = {
 
         // App Selector Modal
         select_app_title: "選擇應用程式",
-        browse_file: "瀏覽檔案...",
+        browse_file: "瀏覽檔案",
         cancel: "取消",
         confirm: "確認",
         tags: "標籤",
@@ -1610,7 +1619,7 @@ export const translations = {
         copy_failed: "複製失敗: ",
         drag_failed: "無法拖出這筆記錄",
         open_failed: "開啟失敗: ",
-        reset_failed: "重置失敗: ",
+        reset_failed: "恢復初始設定失敗，請重試。",
         autostart_failed: "設定自啟動失敗: ",
         settings_loading: "設定載入中...",
         settings_load_failed: "設定載入失敗，請重新啟動應用程式後重試",

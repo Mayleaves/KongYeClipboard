@@ -6,7 +6,7 @@ use crate::database::DbState;
 use crate::error::{AppResult, AppError};
 use crate::infrastructure::repository::settings_repo::SettingsRepository;
 
-/// 前端诊断日志：写进同一个 winpaste.log，方便排查键盘/输入法路径。
+/// 前端诊断日志：写进同一个 KongYeClipboard.log，方便排查键盘/输入法路径。
 #[tauri::command]
 pub fn frontend_log(msg: String) {
     crate::info!("[FE] {}", msg);
@@ -158,21 +158,15 @@ pub fn set_theme(
     db_state: State<'_, DbState>,
     _theme: String,
     color_mode: Option<String>,
-    show_app_border: Option<bool>,
+    window_shadow_enabled: Option<bool>,
     vibrancy_enabled: Option<bool>,
 ) -> AppResult<bool> {
     let is_preview = window.label() == crate::app::window_manager::COMPACT_PREVIEW_LABEL;
-    let mut effective_show_app_border = show_app_border;
-    if effective_show_app_border.is_none() {
-        effective_show_app_border = db_state
-            .settings_repo
-            .get("app.show_app_border")
-            .unwrap_or(Some("true".to_string()))
-            .map(|v| v != "false");
-    }
-    let _show_border = effective_show_app_border.unwrap_or(true);
-
-    let use_vibrancy = vibrancy_enabled.unwrap_or(true);
+    let persisted = |key| db_state.settings_repo.get(key).ok().flatten();
+    let show_shadow = window_shadow_enabled
+        .unwrap_or_else(|| persisted("app.window_shadow_enabled").as_deref() == Some("true"));
+    let use_vibrancy = vibrancy_enabled
+        .unwrap_or_else(|| persisted("app.vibrancy_enabled").as_deref() != Some("false"));
 
     if !is_preview {
         if let Ok(mut guard) = state.theme.lock() {
@@ -184,9 +178,9 @@ pub fn set_theme(
     use windows::core::BOOL;
     #[cfg(target_os = "windows")]
     use windows::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWM_WINDOW_CORNER_PREFERENCE,
+        DwmSetWindowAttribute,
         DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW, DWMSBT_TRANSIENTWINDOW,
-        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
     };
     #[cfg(target_os = "windows")]
     use windows::Win32::Foundation::HWND;
@@ -219,21 +213,15 @@ pub fn set_theme(
         let dark_mode = BOOL::from(is_dark);
         unsafe {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_mode as *const _ as _, std::mem::size_of::<BOOL>() as u32);
-            
-            // We rely on CSS border for Fluent Design UI.
-            // Setting native DWMWA_BORDER_COLOR on transparent windows often causes black/empty bars
-            // that the WebView cannot fill.
-
-            // Only use rounded corners on Windows 11
-            if build >= 22000 {
-                let corner_pref = DWM_WINDOW_CORNER_PREFERENCE(DWMWCP_ROUND.0);
-                let _ = DwmSetWindowAttribute(
-                    hwnd,
-                    DWMWA_WINDOW_CORNER_PREFERENCE,
-                    &corner_pref as *const _ as _,
-                    std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
-                );
-            }
+        }
+        if window.label() == "main" || is_preview {
+            // SetWindowSubclass must run on the thread owning this HWND.
+            let host = window.clone();
+            window.run_on_main_thread(move || {
+                if let Ok(handle) = host.hwnd() {
+                    super::window_frame::apply(HWND(handle.0), build, show_shadow);
+                }
+            }).map_err(|e| AppError::Internal(e.to_string()))?;
         }
 
         // window-vibrancy discards the native result. Only use transparent
@@ -283,7 +271,7 @@ pub fn set_theme(
             false
         };
         
-        // Disable native shadow to fix the black bars issue on transparent windows.
+        // Keep Tao shadow compensation off in both modes to preserve window dimensions.
         let _ = window.set_shadow(false);
         applied
     };

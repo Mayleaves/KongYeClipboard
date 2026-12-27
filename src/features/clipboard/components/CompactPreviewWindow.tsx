@@ -2,13 +2,17 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { Lock } from "lucide-react";
 import ClipboardItemHeader from "./ClipboardItemHeader";
-import { applyWindowTheme } from "../../../shared/lib/windowTheme";
+import { useWindowOutline } from "../../../shared/hooks/useWindowOutline";
+import { applyWindowTheme, type WindowAppearance } from "../../../shared/lib/windowTheme";
 import HtmlContent from "../../../shared/components/HtmlContent";
 import ImagePreviewText from "./ImagePreviewText";
 import { renderCodePreview } from "./CodePreview";
+import ClipboardLink from "./ClipboardLink";
+import { clipboardLink } from "../lib/clipboardLink";
 import { translations } from "../../../locales";
 import type { CompactPreviewPayload, CompactPreviewReadyPayload } from "../lib/compactPreviewController";
 import { toTauriLocalImageSrc } from "../../../shared/lib/localImageSrc";
+import { richImagePreview } from "../../../shared/lib/richImageFallback";
 import { getRichTextSnapshotDataUrl } from "../../../shared/lib/richTextSnapshot";
 
 const translate = (key: string, language?: string) => {
@@ -16,36 +20,6 @@ const translate = (key: string, language?: string) => {
     const table = (translations as any)[language ?? "en"];
     return (table && table[k]) || (translations as any).en[k] || key;
 };
-
-const RICH_IMAGE_FALLBACK_PREFIX = "<!--WINPASTE_RICH_IMAGE:";
-const RICH_IMAGE_FALLBACK_SUFFIX = "-->";
-
-const extractRichImageFallback = (html?: string): { cleanHtml?: string; imagePayload?: string } => {
-    if (!html) return {};
-    const start = html.lastIndexOf(RICH_IMAGE_FALLBACK_PREFIX);
-    if (start < 0) return { cleanHtml: html };
-
-    const markerStart = start + RICH_IMAGE_FALLBACK_PREFIX.length;
-    const endRel = html.slice(markerStart).indexOf(RICH_IMAGE_FALLBACK_SUFFIX);
-    if (endRel < 0) return { cleanHtml: html };
-
-    const markerEnd = markerStart + endRel;
-    const payload = html.slice(markerStart, markerEnd).trim();
-    const cleanHtml = `${html.slice(0, start)}${html.slice(markerEnd + RICH_IMAGE_FALLBACK_SUFFIX.length)}`.trim();
-    return {
-        cleanHtml: cleanHtml || html,
-        imagePayload: payload || undefined
-    };
-};
-
-const resolveRichImageSrc = (payload: string): string | null => {
-    const value = payload.trim();
-    if (!value) return null;
-    if (value.startsWith("data:image/")) return value;
-    if (/^https?:\/\/asset\.localhost\//i.test(value)) return value;
-    return toTauriLocalImageSrc(value);
-};
-
 
 const seekVideoPreviewFrame = (video: HTMLVideoElement | null) => {
     if (!video) return;
@@ -66,8 +40,15 @@ const seekVideoPreviewFrame = (video: HTMLVideoElement | null) => {
 const applyTheme = (payload: CompactPreviewPayload) => {
     const root = document.documentElement;
     document.body.classList.add("compact-preview");
-    root.classList.toggle("windows-11", !!payload.windows11);
-    applyWindowTheme(payload.colorMode ?? "light", payload.showAppBorder !== false, payload.vibrancyEnabled !== false);
+    for (const element of [root, document.body]) {
+        element.classList.toggle("windows-10", !!payload.windows10);
+        element.classList.toggle("windows-11", !!payload.windows11);
+    }
+    applyWindowTheme({
+        colorMode: payload.colorMode ?? "light",
+        windowShadowEnabled: payload.windowShadowEnabled === true,
+        vibrancyEnabled: payload.vibrancyEnabled !== false,
+    });
     root.style.setProperty("--clipboard-item-font-size", `${payload.clipboardItemFontSize ?? 13}px`);
     root.style.setProperty("--clipboard-tag-font-size", `${payload.clipboardTagFontSize ?? 11}px`);
 };
@@ -79,6 +60,7 @@ const readCssPx = (name: string, fallback: number): number => {
 };
 
 const CompactPreviewWindow = () => {
+    useWindowOutline();
     const [payload, setPayload] = useState<CompactPreviewPayload | null>(null);
     const [snapshotFailed, setSnapshotFailed] = useState(false);
     const [richImageFallbackFailed, setRichImageFallbackFailed] = useState(false);
@@ -88,25 +70,25 @@ const CompactPreviewWindow = () => {
     const richSnapshotFallbackTimerRef = useRef<number | null>(null);
     const requestIdRef = useRef(0);
     const lastEmittedSizeRef = useRef<{ width: number; height: number } | null>(null);
-    const codePreview = useMemo(() => !payload || payload.masked ? null :
-        renderCodePreview(payload.contentType, payload.content || payload.preview || "", "popover"), [payload]);
+    const textPreview = useMemo(() => {
+        if (!payload || payload.masked) return null;
+        const link = clipboardLink(payload.contentType, payload.content, payload.htmlContent);
+        if (link) return <ClipboardLink link={link} />;
+        return renderCodePreview(payload.contentType, payload.content || payload.preview || "", "popover");
+    }, [payload]);
 
-    const richImageFallbackSrc = useMemo(() => {
-        if (codePreview || !payload || payload.contentType !== "rich_text" || !payload.htmlContent) return null;
-        const { imagePayload } = extractRichImageFallback(payload.htmlContent);
-        if (!imagePayload) return null;
-        return resolveRichImageSrc(imagePayload);
-    }, [payload, codePreview]);
-
+    const richTextFallback = useMemo(() => {
+        if (textPreview || !payload || payload.masked || payload.contentType !== "rich_text" || !payload.htmlContent) return null;
+        return richImagePreview(payload.htmlContent);
+    }, [payload, textPreview]);
+    const richImageFallbackSrc = richTextFallback?.imageSrc ?? null;
     const richTextSnapshotSrc = useMemo(() => {
-        if (codePreview || !payload || payload.contentType !== "rich_text" || !payload.htmlContent) return null;
-        if (!payload.richTextSnapshotPreview) return null;
-        const { cleanHtml } = extractRichImageFallback(payload.htmlContent);
-        return getRichTextSnapshotDataUrl(cleanHtml || payload.htmlContent, {
+        if (!payload?.richTextSnapshotPreview || !richTextFallback?.cleanHtml) return null;
+        return getRichTextSnapshotDataUrl(richTextFallback.cleanHtml, {
             width: 560,
             maxHeight: 1200
         });
-    }, [payload, codePreview]);
+    }, [payload?.richTextSnapshotPreview, richTextFallback]);
 
     const effectiveRichTextSnapshotSrc = snapshotFailed ? null : richTextSnapshotSrc;
     const effectiveRichImageFallbackSrc = richImageFallbackFailed ? null : richImageFallbackSrc;
@@ -114,6 +96,9 @@ const CompactPreviewWindow = () => {
 
     useEffect(() => {
         let cancelled = false;
+        const offTheme = listen<WindowAppearance>("compact-preview-theme", ({ payload }) => {
+            if (!cancelled) applyWindowTheme(payload);
+        });
         const offClear = listen<number>("compact-preview-clear", ({ payload: id }) => {
             if (id !== requestIdRef.current) return;
             setPayload(null);
@@ -159,6 +144,7 @@ const CompactPreviewWindow = () => {
 
         return () => {
             cancelled = true;
+            offTheme.then(off => off()).catch(() => {});
             offClear.then(off => off()).catch(() => {});
             setupPromise.then((off) => off());
         };
@@ -269,7 +255,7 @@ const CompactPreviewWindow = () => {
                 </div>
             );
         }
-        if (codePreview) return codePreview;
+        if (textPreview) return textPreview;
         if (payload.contentType === "image") {
             const src = payload.content.startsWith("data:")
                 ? payload.content
@@ -334,11 +320,10 @@ const CompactPreviewWindow = () => {
                     />
                 );
             }
-            const { cleanHtml } = extractRichImageFallback(payload.htmlContent);
             return (
                 <HtmlContent
                     className="rich-text-preview"
-                    htmlContent={cleanHtml || payload.htmlContent}
+                    htmlContent={richTextFallback?.cleanHtml ?? ""}
                     fallbackText={payload.preview || payload.content}
                     eager
                     style={{
@@ -351,7 +336,7 @@ const CompactPreviewWindow = () => {
             );
         }
         return payload.content || payload.preview || "";
-    }, [payload, codePreview, effectiveRichImageFallbackSrc, effectiveRichTextSnapshotSrc, requestResize]);
+    }, [payload, textPreview, richTextFallback, effectiveRichImageFallbackSrc, effectiveRichTextSnapshotSrc, requestResize]);
 
     if (!payload) return null;
     const isMedia = !payload.masked && (payload.contentType === "image" || payload.contentType === "video" || !!effectiveRichImageFallbackSrc);

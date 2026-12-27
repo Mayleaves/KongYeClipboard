@@ -1,5 +1,5 @@
 use tauri::{AppHandle, Emitter, Manager};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 #[cfg(target_os = "windows")]
@@ -23,6 +23,26 @@ use crate::infrastructure::windows_ext::WindowExt;
 
 // Store registered hotkey IDs for cleanup
 static BLOCKED_HOTKEY_IDS: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
+static RECORDING_ESC_HELD: AtomicBool = AtomicBool::new(false);
+
+// Decide before queuing the key. The worker clears IS_RECORDING asynchronously,
+// so checking it after dispatch can also pass the same Esc to WebView2.
+#[derive(Debug, PartialEq, Eq)]
+enum RecordingEscape { Pass, Cancel, Consume }
+
+fn recording_escape(held: &AtomicBool, is_down: bool, recording: bool) -> RecordingEscape {
+    if !is_down {
+        return if held.swap(false, Ordering::SeqCst) { RecordingEscape::Consume } else { RecordingEscape::Pass };
+    }
+    if held.load(Ordering::SeqCst) {
+        return RecordingEscape::Consume;
+    }
+    if !recording {
+        return RecordingEscape::Pass;
+    }
+    held.store(true, Ordering::SeqCst);
+    RecordingEscape::Cancel
+}
 
 // 修饰键位掩码(存于 global_state::MODIFIER_STATE)。
 // 不区分左右键:Win+V 只需要知道"有没有按住"。
@@ -167,6 +187,11 @@ pub fn start_input_worker(app_handle: AppHandle, mut rx: tokio::sync::mpsc::Unbo
     tauri::async_runtime::spawn(async move {
         while let Some(event) = rx.recv().await {
             match event {
+                InputEvent::CancelRecording => {
+                    if IS_RECORDING.swap(false, Ordering::SeqCst) {
+                        let _ = app_handle.emit("recording-cancelled", ());
+                    }
+                }
                 InputEvent::Keyboard { vk_code, is_down } => {
                     // Win+V 的判定与吞键已经在键盘钩子回调里(按键发生的那一刻)完成,
                     // 这里不再用 GetAsyncKeyState 复检:事件排到 worker 时用户可能已经松开 Win,
@@ -491,6 +516,21 @@ pub unsafe extern "system" fn keyboard_proc(n_code: i32, w_param: WPARAM, l_para
             false
         };
 
+        // A recording owns Esc through key-up, including OS auto-repeat. In
+        // particular, don't let the pinned-window pass-through run for this key.
+        if vk == 0x1B {
+            match recording_escape(&RECORDING_ESC_HELD, is_down, IS_RECORDING.load(Ordering::SeqCst)) {
+                RecordingEscape::Consume => return LRESULT(1),
+                RecordingEscape::Cancel => {
+                    if let Some(sender) = INPUT_SENDER.get() {
+                        let _ = sender.send(InputEvent::CancelRecording);
+                    }
+                    return LRESULT(1);
+                }
+                RecordingEscape::Pass => {}
+            }
+        }
+
         // Fast path: send to asynchronous channel and return
         if let Some(sender) = INPUT_SENDER.get() {
             let _ = sender.send(InputEvent::Keyboard {
@@ -731,6 +771,17 @@ mod tests {
         for (x, y) in [(-651, 40), (-50, 40), (-400, 9), (-400, 500)] {
             assert!(!contains_point(&rect, POINT { x, y }));
         }
+    }
+
+    #[test]
+    fn recording_owns_one_escape_until_release() {
+        let held = AtomicBool::new(false);
+        assert_eq!(recording_escape(&held, true, true), RecordingEscape::Cancel);
+        assert_eq!(recording_escape(&held, true, true), RecordingEscape::Consume);
+        assert_eq!(recording_escape(&held, true, false), RecordingEscape::Consume);
+        assert_eq!(recording_escape(&held, false, false), RecordingEscape::Consume);
+        assert_eq!(recording_escape(&held, true, false), RecordingEscape::Pass);
+        assert_eq!(recording_escape(&held, false, false), RecordingEscape::Pass);
     }
 
     #[test]

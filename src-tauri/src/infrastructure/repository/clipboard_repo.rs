@@ -1,3 +1,4 @@
+use crate::domain::rich_image::rich_image_payload;
 use rusqlite::Connection;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -13,9 +14,6 @@ use crate::database::{
 use rusqlite::params;
 use crate::infrastructure::repository::settings_repo::SqliteSettingsRepository;
 use urlencoding::decode;
-
-const RICH_IMAGE_FALLBACK_PREFIX: &str = "<!--WINPASTE_RICH_IMAGE:";
-const RICH_IMAGE_FALLBACK_SUFFIX: &str = "-->";
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -343,20 +341,6 @@ impl SqliteClipboardRepository {
         }
     }
 
-    fn extract_rich_image_fallback_payload(html: &str) -> Option<String> {
-        if let Some(start) = html.rfind(RICH_IMAGE_FALLBACK_PREFIX) {
-            let marker_start = start + RICH_IMAGE_FALLBACK_PREFIX.len();
-            if let Some(end_rel) = html[marker_start..].find(RICH_IMAGE_FALLBACK_SUFFIX) {
-                let marker_end = marker_start + end_rel;
-                let payload = html[marker_start..marker_end].trim();
-                if !payload.is_empty() {
-                    return Some(payload.to_string());
-                }
-            }
-        }
-        None
-    }
-
     fn fallback_payload_to_path(payload: &str) -> Option<PathBuf> {
         let value = payload.trim();
         if value.is_empty() || value.starts_with("data:image/") {
@@ -405,8 +389,8 @@ impl SqliteClipboardRepository {
 
         if let Some(html_raw_value) = html_raw {
             let html = self.maybe_decrypt_text(html_raw_value);
-            if let Some(payload) = Self::extract_rich_image_fallback_payload(&html) {
-                if let Some(path) = Self::fallback_payload_to_path(&payload) {
+            if let Some(payload) = rich_image_payload(&html) {
+                if let Some(path) = Self::fallback_payload_to_path(payload) {
                     if path.starts_with(attachments_dir) {
                         paths.insert(path);
                     }

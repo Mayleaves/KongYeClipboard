@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import type { Locale } from '../types';
 import type { DefaultAppsMap, InstalledAppOption } from '../../features/app/types';
 
+export type AutostartMode = "off" | "normal" | "admin";
+
 interface SettingsState {
   // Appearance
   language: Locale;
@@ -9,14 +11,14 @@ interface SettingsState {
   colorMode: 'dark' | 'light' | 'system';
   compactMode: boolean;
   vibrancyEnabled: boolean;
-  showAppBorder: boolean;
+  windowShadowEnabled: boolean;
   showSourceAppIcon: boolean;
   clipboardItemFontSize: number;
   clipboardTagFontSize: number;
   
   // General
-  autoStart: boolean;
-  autoStartAdmin: boolean;
+  autostartMode: AutostartMode | null;
+  autostartBusy: boolean;
   silentStart: boolean;
   hideTrayIcon: boolean;
   edgeDocking: boolean;
@@ -71,12 +73,10 @@ interface SettingsState {
   setColorMode: (mode: 'dark' | 'light' | 'system') => void;
   setCompactMode: (enabled: boolean) => void;
   setVibrancyEnabled: (enabled: boolean) => void;
-  setShowAppBorder: (enabled: boolean) => void;
+  setWindowShadowEnabled: (enabled: boolean) => void;
   setShowSourceAppIcon: (enabled: boolean) => void;
   setClipboardItemFontSize: (size: number) => void;
   setClipboardTagFontSize: (size: number) => void;
-  setAutoStart: (enabled: boolean) => void;
-  setAutoStartAdmin: (enabled: boolean) => void;
   setSilentStart: (enabled: boolean) => void;
   setHideTrayIcon: (enabled: boolean) => void;
   setEdgeDocking: (enabled: boolean) => void;
@@ -118,18 +118,20 @@ interface SettingsState {
   setSequentialModeState: (enabled: boolean) => void;
 }
 
+// Keep the old fallbacks for profiles with missing keys. New installations
+// and resets receive explicit values from the database before settingsLoaded.
 export const useSettingsStore = create<SettingsState>((set) => ({
   language: 'zh',
   theme: 'fluent',
   colorMode: 'dark',
   compactMode: false,
   vibrancyEnabled: true,
-  showAppBorder: true,
+  windowShadowEnabled: false,
   showSourceAppIcon: true,
   clipboardItemFontSize: 13,
   clipboardTagFontSize: 10,
-  autoStart: true,
-  autoStartAdmin: false,
+  autostartMode: null,
+  autostartBusy: true,
   silentStart: true,
   hideTrayIcon: false,
   edgeDocking: false,
@@ -174,12 +176,10 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setColorMode: (colorMode) => set({ colorMode }),
   setCompactMode: (compactMode) => set({ compactMode }),
   setVibrancyEnabled: (vibrancyEnabled) => set({ vibrancyEnabled }),
-  setShowAppBorder: (showAppBorder) => set({ showAppBorder }),
+  setWindowShadowEnabled: (windowShadowEnabled) => set({ windowShadowEnabled }),
   setShowSourceAppIcon: (showSourceAppIcon) => set({ showSourceAppIcon }),
   setClipboardItemFontSize: (clipboardItemFontSize) => set({ clipboardItemFontSize }),
   setClipboardTagFontSize: (clipboardTagFontSize) => set({ clipboardTagFontSize }),
-  setAutoStart: (autoStart) => set({ autoStart }),
-  setAutoStartAdmin: (autoStartAdmin) => set({ autoStartAdmin }),
   setSilentStart: (silentStart) => set({ silentStart }),
   setHideTrayIcon: (hideTrayIcon) => set({ hideTrayIcon }),
   setEdgeDocking: (edgeDocking) => set({ edgeDocking }),

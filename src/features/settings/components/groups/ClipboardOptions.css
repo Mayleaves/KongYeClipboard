@@ -94,10 +94,6 @@
     gap: 8px;
 }
 
-.clipboard-privacy-header > button {
-    flex: none;
-}
-
 .clipboard-privacy-kinds {
     display: flex;
     flex-wrap: wrap;

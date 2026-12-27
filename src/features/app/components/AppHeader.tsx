@@ -50,7 +50,7 @@ const AppHeader = ({
   const {
     showSettings,
     setShowSettings,
-    settingsPage,
+    settingsRoute: { page: settingsPage },
     settingsChangeCount,
     backSettings,
     visitSettings,

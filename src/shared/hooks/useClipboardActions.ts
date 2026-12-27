@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { ClipboardEntry } from "../types";
+import { selectMainView, useUIStore } from "../store/uiStore";
 import type { VirtualClipboardListHandle } from "../../features/clipboard/types";
 import { StickyManager } from "../../features/sticky/StickyManager";
 
@@ -92,6 +93,8 @@ export const useClipboardActions = ({
 
   const copyToClipboard = useCallback(
     async (id: number, content: string, contentType: string, pasteWithFormat = false, isExternal?: boolean, filePreviewExists?: boolean) => {
+      // A queued click or IME callback may arrive after the list has gone.
+      if (selectMainView(useUIStore.getState()) !== "history") return;
       if (pasteBusyRef.current) {
         // 管线进行中：同条目忽略（连点去重），不同条目入队（连续快贴）
         if (id !== pasteRunningIdRef.current
@@ -108,6 +111,10 @@ export const useClipboardActions = ({
         for (;;) {
           pasteRunningIdRef.current = current.id;
           await runPaste(current.id, current.content, current.contentType, current.pasteWithFormat, current.isExternal, current.filePreviewExists);
+          if (selectMainView(useUIStore.getState()) !== "history") {
+            pasteQueueRef.current.length = 0;
+            break;
+          }
           const next = pasteQueueRef.current.shift();
           if (!next) break;
           current = next;

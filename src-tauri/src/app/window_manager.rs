@@ -421,7 +421,7 @@ pub const COMPACT_PREVIEW_LABEL: &str = "compact-preview";
 /// Destroy transient panel-UI webview windows (currently only `compact-preview`).
 /// The compact preview is an independent WebviewWindow that, once created, is
 /// only ever hidden — never destroyed — so it survives `main` and keeps a
-/// WebView2 renderer process alive (this is the residual "WebView2: WinPaste"
+/// WebView2 renderer process alive (this is the residual "WebView2: KongYeClipboard"
 /// process seen after enabling lightweight mode following a search).
 ///
 /// Sticky notes (`sticky-*`) are intentionally NOT touched: they are user
