@@ -2512,7 +2512,7 @@ dependencies = [
 
 [[package]]
 name = "kongye-clipboard"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",

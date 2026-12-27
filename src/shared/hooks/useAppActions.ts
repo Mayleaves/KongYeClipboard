@@ -12,44 +12,14 @@ interface UseAppActionsProps {
   }) => void;
   closeConfirm: () => void;
   pushToast: (msg: string, duration?: number) => number;
-  fetchHistory: (reset?: boolean) => Promise<void>;
 }
 
 export const useAppActions = ({
   t,
   openConfirm,
   closeConfirm,
-  pushToast,
-  fetchHistory
+  pushToast
 }: UseAppActionsProps) => {
-
-  const clearHistory = () => {
-    openConfirm({
-      title: t('clear_history_title'),
-      options: [
-        { id: 'all', label: t('clear_all_entries') },
-        { id: 'invalid', label: t('clear_invalid_entries') },
-      ],
-      onConfirm: async (selectedId?: string) => {
-        try {
-          if (selectedId === 'invalid') {
-            const removed = await invoke<number>("clear_invalid_file_entries");
-            await fetchHistory(true);
-            pushToast(removed > 0 ? t('invalid_cleared') : t('no_invalid_entries'));
-          } else {
-            await invoke("clear_clipboard_history");
-            await fetchHistory(true);
-            pushToast(t('history_cleared'));
-          }
-        } catch (err) {
-          console.error(err);
-          pushToast(t('clear_failed'));
-        } finally {
-          closeConfirm();
-        }
-      }
-    });
-  };
 
   const handleResetSettings = () => {
     openConfirm({
@@ -82,5 +52,5 @@ export const useAppActions = ({
     });
   };
 
-  return { clearHistory, handleResetSettings };
+  return { handleResetSettings };
 };

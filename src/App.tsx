@@ -581,12 +581,11 @@ const App = () => {
     );
   }, [setHistory]);
 
-  const { clearHistory, handleResetSettings } = useAppActions({
+  const { handleResetSettings } = useAppActions({
     t,
     openConfirm,
     closeConfirm,
-    pushToast,
-    fetchHistory
+    pushToast
   });
 
   const filteredHistory = useFilteredHistory({
@@ -688,7 +687,6 @@ const App = () => {
         t={t}
         searchInputRef={searchInputRef}
         allTags={allTags}
-        clearHistory={clearHistory}
         onSequentialModeChange={updateSequentialMode}
         pushToast={pushToast}
       />

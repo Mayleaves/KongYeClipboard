@@ -11,7 +11,6 @@ import {
   Search,
   Settings as SettingsIcon,
   Tag,
-  Trash2,
   X
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
@@ -32,7 +31,6 @@ interface AppHeaderProps {
   t: (key: string) => string;
   searchInputRef: RefObject<HTMLInputElement | null>;
   allTags: string[];
-  clearHistory: () => void;
   onSequentialModeChange: (enabled: boolean) => Promise<boolean>;
   pushToast: (message: string) => void;
 }
@@ -41,7 +39,6 @@ const AppHeader = ({
   t,
   searchInputRef,
   allTags,
-  clearHistory,
   onSequentialModeChange,
   pushToast,
 }: AppHeaderProps) => {
@@ -173,9 +170,6 @@ const AppHeader = ({
                   <Tag size={16} />
                 </button>
               )}
-              <button className="btn-icon clear-history" title={t('clear_history')} onClick={clearHistory}>
-                <Trash2 size={16} />
-              </button>
               <button className="btn-icon" title={t('settings')} onClick={() => setShowSettings(true)}>
                 <SettingsIcon size={16} />
               </button>

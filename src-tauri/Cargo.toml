@@ -1,6 +1,6 @@
 [package]
 name = "kongye-clipboard"
-version = "1.10.0"
+version = "1.11.0"
 description = "空叶剪切板"
 authors = ["Mayleaves", "eq1024"]
 license = "GPL-3.0-or-later"
