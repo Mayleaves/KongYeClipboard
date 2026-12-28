@@ -80,6 +80,60 @@
   color: var(--text-secondary);
 }
 
+.update-dialog {
+  width: 90%;
+  max-width: 320px;
+  max-height: min(90vh, 100%);
+  min-width: 0;
+  gap: 16px;
+  overflow: hidden auto;
+}
+
+.update-dialog .modal-title {
+  margin: 0;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+/* Long release links must wrap rather than create a second scrollbar. */
+.update-notes {
+  min-height: 0;
+  max-height: 200px;
+  padding: 12px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, .03);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+:is(.update-dialog, .update-notes)::-webkit-scrollbar {
+  width: 5px;
+}
+
+:is(.update-dialog, .update-notes)::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-primary) 22%, transparent);
+  border-radius: 4px;
+}
+
+:is(.update-dialog, .update-notes)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+@media (max-width: 329px), (max-height: 359px) {
+  .update-dialog {
+    width: 100%;
+    padding: 12px;
+    gap: 10px;
+  }
+
+  .update-dialog .modal-title { font-size: 16px; }
+  .update-dialog .btn-icon { min-width: 0; padding-inline: 4px; }
+}
+
 /* Selectable option boxes (dropdown-item style) */
 .confirm-dialog-options {
   display: flex;

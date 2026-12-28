@@ -150,6 +150,24 @@ body.theme-fluent:not(.vibrancy-disabled) .main-window > .main-content .pref-nav
   background: rgba(var(--surface-color-rgb), .08);
 }
 
+/* Let the tinted backdrop show through the light panel's controls and cards. */
+body.theme-fluent.light-mode:not(.vibrancy-disabled) .main-window {
+  --bg-input: rgba(255, 255, 255, .25);
+  --bg-button: rgba(255, 255, 255, .32);
+  --light-card-background: rgba(255, 255, 255, .27);
+  --card-hover-bg: rgba(255, 255, 255, .38);
+  --text-secondary: #404040;
+  --text-muted: #474747;
+  --choice-border: rgba(var(--accent-color-rgb), .28);
+}
+
+/* On narrow layouts the settings list fills the pane instead of a sidebar. */
+@media (width < 640px) {
+  body.theme-fluent.light-mode:not(.vibrancy-disabled) .main-window .pref-navigation {
+    background: transparent;
+  }
+}
+
 /* Keep dark cards readable over bright windows without covering the glass. */
 body.theme-fluent.dark-mode:not(.vibrancy-disabled) .history-item {
   --bg-element: rgba(76, 80, 86, .45);
@@ -171,7 +189,7 @@ body.theme-fluent.dark-mode:not(.vibrancy-disabled) .history-item {
 
 .theme-fluent.light-mode .history-item,
 .theme-fluent.light-mode .preview-sheet {
-    background: rgba(255, 255, 255, 0.7);
+    background: var(--light-card-background, rgba(255, 255, 255, 0.7));
     border: 1px solid rgba(0, 0, 0, 0.05);
 }
 

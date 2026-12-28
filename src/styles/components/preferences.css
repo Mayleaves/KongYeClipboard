@@ -331,7 +331,7 @@
 .theme-fluent .preferences .settings-choices .btn-icon[aria-pressed="true"] {
   background: var(--bg-button) !important;
   color: var(--text-primary) !important;
-  border-color: var(--pref-divider) !important;
+  border-color: var(--choice-border, var(--pref-divider)) !important;
   font-weight: 600;
   box-shadow: 0 1px 3px var(--line-strong);
 }

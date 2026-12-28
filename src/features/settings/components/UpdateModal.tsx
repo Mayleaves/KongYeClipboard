@@ -19,16 +19,7 @@ const UpdateModal = ({ data, t, onClose, setUpdateStatus }: UpdateModalProps) =>
                     initial={{ scale: 0.9, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
                     exit={{ scale: 0.9, opacity: 0 }}
-                    className="modal-content"
-                    style={{
-                        width: '90%',
-                        maxWidth: '320px',
-                        gap: '16px',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        maxHeight: '90vh',
-                        overflowY: 'auto'
-                    }}
+                    className="modal-content update-dialog"
                     onClick={(e) => e.stopPropagation()}
                 >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -42,18 +33,7 @@ const UpdateModal = ({ data, t, onClose, setUpdateStatus }: UpdateModalProps) =>
                         </button>
                     </div>
 
-                    <div style={{
-                        padding: '12px',
-                        background: 'rgba(0,0,0,0.03)',
-                        border: '1px solid var(--border-color)',
-                        borderRadius: '8px',
-                        whiteSpace: 'pre-wrap',
-                        fontSize: '13px',
-                        lineHeight: '1.6',
-                        color: 'var(--text-primary)',
-                        maxHeight: '200px',
-                        overflowY: 'auto'
-                    }}>
+                    <div className="update-notes">
                         {data.notes || t('no_release_notes')}
                     </div>
 
