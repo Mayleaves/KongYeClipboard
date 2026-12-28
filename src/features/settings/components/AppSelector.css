@@ -20,7 +20,7 @@
 
 .app-picker[open] { display: flex; flex-direction: column; }
 .app-picker::backdrop { background: rgba(0, 0, 0, .26); }
-.dark-mode .app-picker { background: #2c2c2c; }
+.dark-mode .app-picker { background: rgb(var(--panel-color-rgb)); }
 .dark-mode .app-picker::backdrop { background: rgba(0, 0, 0, .46); }
 
 .app-picker button {

@@ -27,7 +27,7 @@
 
 .dark-mode .item-type-badge {
     color: var(--badge-dark, #c1d0e1);
-    background: color-mix(in srgb, currentColor 13%, transparent);
+    background: color-mix(in srgb, currentColor 10%, rgb(var(--surface-color-rgb)));
 }
 
 .item-type-badge[data-type="image"]     { --badge-light: #166b47; --badge-dark: #84dfad; }

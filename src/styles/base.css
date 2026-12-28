@@ -253,7 +253,7 @@ html, body {
 }
 
 .dark-mode.vibrancy-disabled .app-container {
-    background: #1a1a1a !important;
+    background: rgb(var(--surface-color-rgb)) !important;
 }
 
 /* Scrollbar Fluent style */

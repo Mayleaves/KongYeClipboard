@@ -93,8 +93,9 @@ impl Panel {
     }
 
     fn show(&self, dark: bool) -> Result<()> {
-        let gray = if dark { 32 } else { 215 };
-        self.tint.SetColor(Color { A: 177, R: gray, G: gray, B: gray })?;
+        // Match the dark Fluent surface without changing the amount of blur or tint.
+        let (r, g, b) = if dark { (53, 56, 61) } else { (215, 215, 215) };
+        self.tint.SetColor(Color { A: 177, R: r, G: g, B: b })?;
         self.resize()?;
         self.target.SetRoot(&self.root)
     }

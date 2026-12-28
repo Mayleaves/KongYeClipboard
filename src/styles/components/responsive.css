@@ -1,6 +1,6 @@
 /* These reading surfaces must be stable while Windows initializes or dims its backdrop. */
 .dark-mode .app-container:has(> :is(.preferences-header, .tag-header, .batch-header)) {
-  --bg-panel: #2b2b2b;
+  --bg-panel: rgb(var(--panel-color-rgb));
   --text-muted: rgba(255, 255, 255, .69);
 }
 
