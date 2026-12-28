@@ -6,6 +6,7 @@ import { previewHtml } from "../lib/previewHtml";
 import { clipboardLink, truncation } from "../lib/clipboardLink";
 import ClipboardLink from "./ClipboardLink";
 import ClipboardQuickAction from "./ClipboardQuickAction";
+import ClipboardItemActions from "./ClipboardItemActions";
 import ClipboardItemHeader from "./ClipboardItemHeader";
 import { renderCodePreview } from "./CodePreview";
 import type { CompactPreviewAnchor } from "../lib/compactPreviewController";
@@ -90,13 +91,14 @@ const ClipboardItem = ({
     onTagAdd,
     onTagDelete,
     onStickyCreate,
+    onPromote,
     dragControls,
     id,
     disableLayout,
     t,
     onExternalMissing
 }: ClipboardItemProps & { t: (key: string) => string }) => {
-    const { language, richTextSnapshotPreview, showSourceAppIcon, compactMode, autoHideTags, colorMode, clipboardItemFontSize, clipboardTagFontSize } = useSettingsStore();
+    const { language, richTextSnapshotPreview, showSourceAppIcon, showTypeBadge, compactMode, autoHideTags, colorMode, clipboardItemFontSize, clipboardTagFontSize } = useSettingsStore();
     const { tagInput, revealedIds, editingTagsId } = useHistoryStore();
     const windowShowTick = useUIStore((s) => s.windowShowTick);
     const batchActive = useBatchStore(s => s.active);
@@ -162,12 +164,13 @@ const ClipboardItem = ({
     const canShowCompactPreview = !batchActive && !isEditingTags
         && !(item.is_external && item.file_preview_exists === false);
 
+    const link = useMemo(() => isSensitiveHidden ? null : clipboardLink(item.content_type, item.content, displayHtml),
+        [isSensitiveHidden, item.content_type, item.content, displayHtml]);
     const textPreview = useMemo(() => {
         if (isSensitiveHidden) return null;
-        const link = clipboardLink(item.content_type, item.content, displayHtml);
         if (link) return <ClipboardLink link={link} entryId={item.id} />;
         return renderCodePreview(item.content_type, item.content || item.preview, "card");
-    }, [isSensitiveHidden, item.id, item.content_type, item.content, item.preview, displayHtml]);
+    }, [isSensitiveHidden, item.id, item.content_type, item.content, item.preview, link]);
     
     const richTextSnapshotSrc = useMemo(() => {
         if (textPreview || !richTextSnapshotPreview || item.content_type !== "rich_text" || !item.html_content || !richTextCleanHtml) return null;
@@ -464,7 +467,8 @@ const ClipboardItem = ({
                 </button>
             )}
             <ClipboardItemHeader sourceApp={item.source_app} sourceAppIcon={showSourceAppIcon ? sourceAppIcon : null}
-                contentType={item.content_type} timestamp={item.timestamp} language={language} pinned={item.is_pinned && (!dragControls || batchActive)}>
+                contentType={link ? "url" : textPreview ? "code" : item.content_type} masked={isSensitiveHidden} showTypeBadge={showTypeBadge}
+                timestamp={item.timestamp} language={language} pinned={item.is_pinned && (!dragControls || batchActive)}>
                 {!batchActive && dragControls && <div className="drag-handle" onPointerDown={(e) => dragControls.start(e)} style={{ cursor: 'grab', opacity: 0.5, marginRight: '4px' }}><GripVertical size={12} /></div>}
             </ClipboardItemHeader>
             {compactMode && item.is_pinned && <div className="compact-pinned-indicator"><Pin size={10} fill="currentColor" /></div>}
@@ -481,7 +485,17 @@ const ClipboardItem = ({
                         {isSensitiveHidden && <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', fontWeight: 'bold', opacity: 0.5, fontSize: '10px' }}>SENSITIVE</div>}
                     </div>
                 ) : item.content_type === "video" ? (
-                    <div className="video-thumbnail-card"><div className="video-thumbnail-wrapper"><video src={item.content.startsWith("data:") ? item.content : (toTauriLocalImageSrc(item.content) || item.content)} preload="metadata" muted playsInline className="video-thumbnail-element" onLoadedMetadata={(e) => seekVideoPreviewFrame(e.currentTarget)} /><div className="video-play-overlay"><Video size={16} /></div></div><div className="video-info-wrapper"><div className="video-name">{item.content.split(/[\\/]/).pop()}</div></div></div>
+                    isSensitiveHidden ? <span>{t("tag_masked")}</span> :
+                    <div className="video-thumbnail-card">
+                        <div className="video-thumbnail-wrapper">
+                            {item.file_preview_exists !== false && <video
+                                src={toTauriLocalImageSrc(item.content) || item.content}
+                                preload="metadata" muted playsInline className="video-thumbnail-element"
+                                onLoadedMetadata={e => seekVideoPreviewFrame(e.currentTarget)} />}
+                            <div className="video-play-overlay"><Video size={16} /></div>
+                        </div>
+                        <div className="video-info-wrapper"><div className="video-name">{item.content.split(/[\\/]/).pop()}</div></div>
+                    </div>
                 ) : item.content_type === "file" ? (
                     renderFilePreview()
                 ) : item.content_type === "rich_text" && item.html_content && !isSensitiveHidden ? (
@@ -562,18 +576,24 @@ const ClipboardItem = ({
                 )}
                 {!isEditingTags && autoHideTags && <div className="item-tags-placeholder" />}
                 {/* Keep the action row in flow so tags retain the same wrapping during selection. */}
-                <div className="item-actions" inert={batchActive}>
+                <ClipboardItemActions inert={batchActive}>
                     {!isSensitiveHidden && !(item.is_external && item.file_preview_exists === false) && (
-                        <ClipboardQuickAction item={item} t={t} />
+                        <ClipboardQuickAction item={item} link={link} onPromote={onPromote} t={t} />
                     )}
-                    {isSensitiveHidden && <button className={`btn-icon ${isRevealed ? "active" : ""}`} onClick={(e) => { e.stopPropagation(); onToggleReveal(e); }} title={t('reveal')}><Eye size={12} /></button>}
-                    {!isSensitiveHidden && (item.tags?.includes('sensitive') || item.tags?.includes('密码')) && <button className={`btn-icon active`} onClick={(e) => { e.stopPropagation(); onToggleReveal(e); }} title={t('hide')}><EyeOff size={12} /></button>}
-                    {onStickyCreate && item.content_type !== "file" && item.content_type !== "video" && <button className="btn-icon" onClick={(e) => { e.stopPropagation(); onStickyCreate(e); }} title={t('pin_to_desktop')}><StickyNote size={12} /></button>}
-                    <button className={`btn-icon ${item.is_external && item.file_preview_exists === false ? 'disabled' : ''}`} onClick={(e) => { e.stopPropagation(); if (item.is_external && item.file_preview_exists === false) { onOpen(e); return; } onOpen(e); }} title={t('open')}><ExternalLink size={12} /></button>
-                    <button className={`btn-icon ${item.is_pinned ? "active" : ""}`} onClick={(e) => { e.stopPropagation(); onTogglePin(e); }} title={item.is_pinned ? t('unpin') : t('pin')}>{item.is_pinned ? <PinOff size={12} /> : <Pin size={12} />}</button>
-                    <button className={`btn-icon ${isEditingTags ? "active" : ""}`} onClick={(e) => { e.stopPropagation(); onToggleTagEditor(e); }} title={t("tags")} aria-label={t("tags")} aria-expanded={isEditingTags}><Tag size={12} /></button>
-                    <button className="btn-icon" onClick={(e) => { e.stopPropagation(); onDelete(e); }} title={t('delete')}><X size={12} /></button>
-                </div>
+                    {isSensitiveHidden && <button className={`btn-icon ${isRevealed ? "active" : ""}`} onClick={(e) => { e.stopPropagation(); onToggleReveal(e); }} aria-label={t('reveal')}><Eye size={12} /></button>}
+                    {!isSensitiveHidden && (item.tags?.includes('sensitive') || item.tags?.includes('密码')) && <button className={`btn-icon active`} onClick={(e) => { e.stopPropagation(); onToggleReveal(e); }} aria-label={t('hide')}><EyeOff size={12} /></button>}
+                    {onStickyCreate && !isSensitiveHidden && !(item.is_external && item.file_preview_exists === false) &&
+                        item.content_type !== "file" && item.content_type !== "video" &&
+                        <button className="btn-icon" onClick={(e) => { e.stopPropagation(); onPromote(); onStickyCreate(link); }} aria-label={t('pin_to_desktop')}><StickyNote size={12} /></button>}
+                    <button className={`btn-icon ${item.is_external && item.file_preview_exists === false ? 'disabled' : ''}`} onClick={(e) => {
+                        e.stopPropagation();
+                        if (!(item.is_external && item.file_preview_exists === false)) onPromote();
+                        onOpen(e);
+                    }} aria-label={t('open')}><ExternalLink size={12} /></button>
+                    <button className={`btn-icon ${item.is_pinned ? "active" : ""}`} onClick={(e) => { e.stopPropagation(); onTogglePin(e); }} aria-label={item.is_pinned ? t('unpin') : t('pin')}>{item.is_pinned ? <PinOff size={12} /> : <Pin size={12} />}</button>
+                    <button className={`btn-icon ${isEditingTags ? "active" : ""}`} onClick={(e) => { e.stopPropagation(); onPromote(); onToggleTagEditor(e); }} aria-label={t("tags")} aria-expanded={isEditingTags}><Tag size={12} /></button>
+                    <button className="btn-icon" onClick={(e) => { e.stopPropagation(); onDelete(e); }} aria-label={t('delete')}><X size={12} /></button>
+                </ClipboardItemActions>
             </div>
         </motion.div>
     );
@@ -581,6 +601,7 @@ const ClipboardItem = ({
 
 export default memo(ClipboardItem, (prev, next) => {
     return prev.index === next.index && prev.item.id === next.item.id &&
+        !!prev.onStickyCreate === !!next.onStickyCreate &&
         prev.item.timestamp === next.item.timestamp && prev.item.content === next.item.content &&
         prev.item.content_type === next.item.content_type && prev.item.html_content === next.item.html_content &&
         prev.item.preview === next.item.preview && prev.item.is_pinned === next.item.is_pinned &&

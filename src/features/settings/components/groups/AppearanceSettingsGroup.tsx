@@ -16,6 +16,8 @@ interface AppearanceSettingsGroupProps {
     setColorMode: (val: 'dark' | 'light' | 'system') => void;
     showSourceAppIcon: boolean;
     setShowSourceAppIcon: (val: boolean) => void;
+    showTypeBadge: boolean;
+    setShowTypeBadge: (val: boolean) => void;
     vibrancyEnabled: boolean;
     setVibrancyEnabled: (val: boolean) => void;
     compactMode: boolean;
@@ -35,6 +37,7 @@ const notesIcon = "data:image/svg+xml," + encodeURIComponent(
 const AppearanceSettingsGroup = ({
     t, LabelWithHint, language, setLanguage, windowShadowEnabled, setWindowShadowEnabled,
     colorMode, setColorMode, showSourceAppIcon, setShowSourceAppIcon,
+    showTypeBadge, setShowTypeBadge,
     vibrancyEnabled, setVibrancyEnabled, compactMode, setCompactMode,
     clipboardItemFontSize, setClipboardItemFontSize, clipboardTagFontSize, setClipboardTagFontSize,
     saveAppSetting
@@ -102,7 +105,8 @@ const AppearanceSettingsGroup = ({
                     "--clipboard-tag-font-size": `${clipboardTagFontSize}px`,
                     height: "auto", pointerEvents: "none"
                 } as CSSProperties}>
-                <ClipboardItemHeader sourceApp="Notes.exe" contentType="text"
+                <ClipboardItemHeader sourceApp="Notes.exe" contentType="text" language={language}
+                    showTypeBadge={showTypeBadge}
                     sourceAppIcon={showSourceAppIcon ? notesIcon : null} />
                 <div className="content-preview">
                     {caption(["周六三点图书馆见。", "週六三點圖書館見。", "See you at 3 pm."], language)}
@@ -119,6 +123,14 @@ const AppearanceSettingsGroup = ({
                     onChange={enabled => {
                         setShowSourceAppIcon(enabled);
                         saveAppSetting("show_source_app_icon", String(enabled));
+                    }} />
+            </div>
+            <div className="setting-item" data-setting="show_type_badge">
+                <LabelWithHint hintKey="show_type_badge" />
+                <SettingSwitch hintKey="show_type_badge" checked={showTypeBadge}
+                    onChange={enabled => {
+                        setShowTypeBadge(enabled);
+                        saveAppSetting("show_type_badge", String(enabled));
                     }} />
             </div>
             <div className="setting-item" data-setting="compact_mode">

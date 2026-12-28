@@ -118,7 +118,6 @@ const App = () => {
     deduplicate,
     persistent,
     deleteAfterPaste,
-    moveToTopAfterPaste,
     captureFiles,
     captureRichText,
     hotkey,
@@ -551,12 +550,11 @@ const App = () => {
 
   useNavigationSync({ showSettings, showTagManager: effectiveShowTagManager });
 
-  const { copyToClipboard, openContent, deleteEntry, togglePin, createSticky, handleUpdateTags } =
+  const { copyToClipboard, openContent, deleteEntry, togglePin, promoteEntry, createSticky, handleUpdateTags } =
     useClipboardActions({
       t,
       pushToast,
       deleteAfterPaste,
-      moveToTopAfterPaste,
       setSearch: setSearch as any,
       setHistory: setHistoryAdapter,
       virtualListRef,
@@ -641,7 +639,8 @@ const App = () => {
     openContent,
     togglePin,
     deleteEntry,
-    createSticky: stickyEnabled ? createSticky : undefined as any,
+    createSticky: stickyEnabled ? createSticky : undefined,
+    promoteEntry,
     setEditingTagsId: setEditingTagsId as any,
     tagInput: tagInput,
     setTagInput: setTagInput as any,

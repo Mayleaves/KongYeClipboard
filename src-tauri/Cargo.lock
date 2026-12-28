@@ -2512,7 +2512,7 @@ dependencies = [
 
 [[package]]
 name = "kongye-clipboard"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -2550,6 +2550,7 @@ dependencies = [
  "window-vibrancy 0.7.1",
  "windows",
  "windows-core 0.61.2",
+ "windows-numerics",
  "windows-version",
  "winreg 0.55.0",
 ]

@@ -57,6 +57,7 @@ pub(crate) fn resized(window: &tauri::Window) {
     }
     let Ok(handle) = window.hwnd() else { return };
     let hwnd = HWND(handle.0);
+    super::window_glass::resized(window.label(), hwnd);
     let mut corner = DWMWCP_ROUND;
     unsafe {
         if DwmGetWindowAttribute(

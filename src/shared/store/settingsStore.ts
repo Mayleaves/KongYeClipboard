@@ -13,6 +13,7 @@ interface SettingsState {
   vibrancyEnabled: boolean;
   windowShadowEnabled: boolean;
   showSourceAppIcon: boolean;
+  showTypeBadge: boolean;
   clipboardItemFontSize: number;
   clipboardTagFontSize: number;
   
@@ -75,6 +76,7 @@ interface SettingsState {
   setVibrancyEnabled: (enabled: boolean) => void;
   setWindowShadowEnabled: (enabled: boolean) => void;
   setShowSourceAppIcon: (enabled: boolean) => void;
+  setShowTypeBadge: (enabled: boolean) => void;
   setClipboardItemFontSize: (size: number) => void;
   setClipboardTagFontSize: (size: number) => void;
   setSilentStart: (enabled: boolean) => void;
@@ -128,6 +130,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   vibrancyEnabled: true,
   windowShadowEnabled: false,
   showSourceAppIcon: true,
+  showTypeBadge: true,
   clipboardItemFontSize: 13,
   clipboardTagFontSize: 10,
   autostartMode: null,
@@ -178,6 +181,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setVibrancyEnabled: (vibrancyEnabled) => set({ vibrancyEnabled }),
   setWindowShadowEnabled: (windowShadowEnabled) => set({ windowShadowEnabled }),
   setShowSourceAppIcon: (showSourceAppIcon) => set({ showSourceAppIcon }),
+  setShowTypeBadge: (showTypeBadge) => set({ showTypeBadge }),
   setClipboardItemFontSize: (clipboardItemFontSize) => set({ clipboardItemFontSize }),
   setClipboardTagFontSize: (clipboardTagFontSize) => set({ clipboardTagFontSize }),
   setSilentStart: (silentStart) => set({ silentStart }),

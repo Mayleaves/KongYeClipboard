@@ -228,6 +228,7 @@ const INSTALL_DEFAULTS: &[(&str, &str)] = &[
     ("app.quick_paste_enabled", "false"),
     ("app.vibrancy_enabled", "false"),
     ("app.window_shadow_enabled", "true"),
+    ("app.show_type_badge", "true"),
     ("app.compact_mode", "false"),
 ];
 
@@ -285,6 +286,7 @@ mod tests {
             ("privacy_protection", "false"), ("disable_hotkeys_fullscreen", "true"),
             ("sound_enabled", "true"), ("pinned_collapsed", "true"), ("color_mode", "system"),
             ("vibrancy_enabled", "false"), ("window_shadow_enabled", "true"),
+            ("show_type_badge", "true"),
             ("compact_mode", "false"), ("sequential_mode", "false"), ("autostart", "true"),
         ] {
             assert_eq!(original[&format!("app.{key}")], value, "{key}");
@@ -320,6 +322,7 @@ mod tests {
             conn.execute_batch("
                 DELETE FROM settings;
                 INSERT INTO settings VALUES ('app.hotkey','Alt+X'), ('app.persistent_limit','730'),
+                    ('app.show_type_badge','false'),
                     ('app.capture_files','true'), ('app.code','custom'), ('app.autostart','false');
             ").unwrap();
         }
@@ -327,6 +330,7 @@ mod tests {
         assert!(!fresh);
         for (key, val) in [
             ("hotkey", "Alt+X"), ("code", "custom"), ("persistent_limit", "730"),
+            ("show_type_badge", "false"),
             ("autostart", "false"), ("capture_files", "true"), ("use_win_v_shortcut", "false"),
             ("privacy_protection", "true"), ("sticky_enabled", "false"), ("color_mode", "dark"),
         ] {

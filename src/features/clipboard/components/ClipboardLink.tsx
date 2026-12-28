@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import { Link } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { webAddress, type LinkPreview } from "../lib/clipboardLink";
 
@@ -21,8 +22,12 @@ export default function ClipboardLink({ link, entryId }: { link: LinkPreview; en
     }, [entryId, link]);
 
     const address = full?.link === link ? full.address : link.address + (link.truncated ? "…" : "");
+    const showTitle = link.title && link.title !== address;
     return <div className="clipboard-link">
-        {link.title && link.title !== address && <div className="clipboard-link-title">{link.title}</div>}
-        <div className="clipboard-link-address" dir="ltr">{wrapAddress(address)}</div>
+        {showTitle && <div className="clipboard-link-title" dir="auto">{link.title}</div>}
+        <div className="clipboard-link-address" dir="ltr">
+            {showTitle && <Link className="clipboard-link-icon" aria-hidden="true" />}
+            {wrapAddress(address)}
+        </div>
     </div>;
 }

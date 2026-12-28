@@ -1,7 +1,7 @@
 use tauri::{Emitter, Manager, State};
 use crate::app_state::{SessionHistory, AppDataDir};
 use crate::database::DbState;
-use crate::infrastructure::repository::clipboard_repo::ClipboardRepository;
+use crate::infrastructure::repository::clipboard_repo::{history_order, ClipboardRepository};
 use crate::infrastructure::repository::tag_repo::TagRepository;
 use crate::domain::models::{ClipboardEntry, starts_with_ci};
 use crate::error::{AppResult, AppError};
@@ -104,6 +104,13 @@ fn store_cached_hover_preview(entry_id: i64, preview: String) -> String {
 pub fn invalidate_hover_preview(entry_id: i64) {
     let cache = IMAGE_HOVER_PREVIEW_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     cache.lock().unwrap().remove(&entry_id);
+}
+
+pub(super) fn invalidate_image_cache(entry_id: i64) {
+    invalidate_hover_preview(entry_id);
+    if let Some(cache) = IMAGE_THUMB_CACHE.get() {
+        cache.lock().unwrap().remove(&entry_id);
+    }
 }
 
 fn clear_hover_preview_cache() {
@@ -302,12 +309,7 @@ pub async fn get_clipboard_history(
     
     // 3. Apply stable sorting: Pinned -> Pinned Order -> Timestamp -> ID
     // This MUST match the repository's logic to maintain pagination stability
-    history.sort_by(|a, b| {
-        b.is_pinned.cmp(&a.is_pinned)
-            .then_with(|| b.pinned_order.cmp(&a.pinned_order))
-            .then_with(|| b.timestamp.cmp(&a.timestamp))
-            .then_with(|| b.id.cmp(&a.id))
-    });
+    history.sort_by_key(history_order);
     
     // 4. Truncate to limit
     if history.len() > limit as usize {
@@ -381,7 +383,7 @@ pub async fn search_clipboard_history(
     }
 
     drop(session_items);
-    history.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then_with(|| b.id.cmp(&a.id)));
+    history.sort_by_key(history_order);
     if history.len() > limit as usize {
         history.truncate(limit as usize);
     }
@@ -427,7 +429,7 @@ pub fn delete_clipboard_entry(
     }
     // SQLite rowids are reused after delete; drop the stale preview so a new
     // entry that takes over this id never shows the old image.
-    invalidate_hover_preview(id);
+    invalidate_image_cache(id);
 
     if id > 0 {
         let data_dir = app_data.0.lock().unwrap();
@@ -733,9 +735,10 @@ pub async fn get_hover_preview_image(
 #[tauri::command]
 pub fn update_pinned_order(
     state: State<'_, DbState>,
+    session: State<'_, SessionHistory>,
     orders: Vec<(i64, i64)>,
 ) -> AppResult<()> {
-    state.repo.update_pinned_order(orders).map_err(AppError::from)
+    state.repo.update_pinned_order(session.inner(), orders).map_err(AppError::from)
 }
 
 #[tauri::command]

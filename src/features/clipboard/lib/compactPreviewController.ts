@@ -20,6 +20,7 @@ export type CompactPreviewPayload = {
     htmlContent?: string;
     sourceApp?: string;
     sourceAppIcon?: string | null;
+    showTypeBadge?: boolean;
     pinned?: boolean;
     timestamp?: number;
     language?: Locale;
@@ -648,11 +649,12 @@ class CompactPreviewController {
         // temporarily opaque while waiting for its own native backdrop.
         const preview = (id: number) => {
             const classes = document.documentElement.classList;
-            const { windowShadowEnabled, vibrancyEnabled } = useSettingsStore.getState();
+            const { windowShadowEnabled, vibrancyEnabled, showTypeBadge } = useSettingsStore.getState();
             return {
                 ...payload,
                 ...boundsPayload,
                 requestId: id,
+                showTypeBadge,
                 windowShadowEnabled,
                 vibrancyEnabled,
                 windows10: classes.contains("windows-10"),

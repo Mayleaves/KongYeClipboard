@@ -1,4 +1,5 @@
 use crate::domain::rich_image::rich_image_payload;
+use crate::app_state::SessionHistory;
 use rusqlite::Connection;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -136,8 +137,7 @@ pub trait ClipboardRepository {
     fn get_count(&self) -> Result<i64, String>;
     fn increment_use_count(&self, id: i64) -> Result<(), String>;
     fn touch_entry(&self, id: i64, timestamp: i64) -> Result<(), String>;
-    fn toggle_pin(&self, id: i64, is_pinned: bool) -> Result<(), String>;
-    fn update_pinned_order(&self, orders: Vec<(i64, i64)>) -> Result<(), String>;
+    fn update_pinned_order(&self, session: &SessionHistory, orders: Vec<(i64, i64)>) -> Result<(), String>;
     fn get_entry_by_id(&self, id: i64) -> Result<Option<ClipboardEntry>, String>;
     fn get_entry_by_content(&self, content: &str, content_type: Option<&str>) -> Result<Option<i64>, String>;
     fn update_entry_content(&self, id: i64, content: &str, preview: &str) -> Result<(), String>;
@@ -148,6 +148,21 @@ pub trait ClipboardRepository {
 
 pub struct SqliteClipboardRepository {
     conn: Arc<Mutex<Connection>>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct ClipboardPosition {
+    pub id: i64,
+    pub is_pinned: bool,
+    pub timestamp: i64,
+    pub pinned_order: i64,
+}
+
+// The SQL limit must be applied to the same order as the merged session list.
+const HISTORY_ORDER: &str = "ch.is_pinned DESC, ch.pinned_order DESC, ch.timestamp DESC, ch.id DESC";
+
+pub(crate) fn history_order(entry: &ClipboardEntry) -> std::cmp::Reverse<(bool, i64, i64, i64)> {
+    std::cmp::Reverse((entry.is_pinned, entry.pinned_order, entry.timestamp, entry.id))
 }
 
 
@@ -496,8 +511,8 @@ impl SqliteClipboardRepository {
         } else {
             // Insert new entry
             conn.execute(
-                "INSERT INTO clipboard_history (content_type, content, html_content, source_app, timestamp, preview, is_pinned, content_hash, tags, is_external, pinned_order, source_app_path, source_file_path) 
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                "INSERT INTO clipboard_history (content_type, content, html_content, source_app, timestamp, preview, is_pinned, content_hash, tags, is_external, pinned_order, source_app_path, source_file_path, use_count)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 params![
                     entry.content_type,
                     content,
@@ -511,7 +526,8 @@ impl SqliteClipboardRepository {
                     if final_is_external { 1 } else { 0 },
                     entry.pinned_order,
                     entry.source_app_path.as_deref(),
-                    entry.source_file_path.as_deref()
+                    entry.source_file_path.as_deref(),
+                    entry.use_count
                 ],
             ).map_err(|e| e.to_string())?;
 
@@ -664,29 +680,80 @@ impl SqliteClipboardRepository {
         
         Ok(Vec::new())
     }
-    pub fn toggle_pin_with_conn(&self, conn: &Connection, id: i64, is_pinned: bool) -> Result<(), String> {
-        if is_pinned {
-            // Set pinned_order to max + 1 so it appears at top
-            conn.execute(
-                "UPDATE clipboard_history 
-                 SET is_pinned = 1, 
-                     pinned_order = (SELECT COALESCE(MAX(pinned_order), 0) + 1 FROM clipboard_history WHERE is_pinned = 1) 
-                 WHERE id = ?",
-                params![id],
-            ).map_err(|e| e.to_string())?;
+
+    /// A card action only changes its position. The DB lock precedes the
+    /// session lock, as in clipboard capture and paste-queue validation.
+    pub fn promote_entry(
+        &self, session: &SessionHistory, id: i64, pin: Option<bool>, move_to_top: bool,
+    ) -> crate::error::AppResult<(ClipboardPosition, bool)> {
+        use crate::error::AppError;
+        use rusqlite::OptionalExtension;
+        let missing = || AppError::Validation("Entry not found".into());
+        if id == 0 { return Err(missing()); }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction()?;
+        let mut items = session.0.lock().map_err(|e| e.to_string())?;
+        let item = items.iter().find(|item| item.id == id);
+        let (pinned, timestamp) = if id < 0 {
+            let entry = item.ok_or_else(missing)?;
+            (entry.is_pinned, entry.timestamp)
         } else {
-            conn.execute(
-                "UPDATE clipboard_history SET is_pinned = 0, pinned_order = 0 WHERE id = ?",
-                params![id],
-            ).map_err(|e| e.to_string())?;
+            tx.query_row(
+                "SELECT is_pinned, timestamp FROM clipboard_history WHERE id = ?",
+                [id], |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional()?.ok_or_else(missing)?
+        };
+        let is_pinned = pin.unwrap_or(pinned);
+        let mut position = ClipboardPosition { id, is_pinned, timestamp, pinned_order: 0 };
+        // Pinning keeps its normal group order. With promotion disabled,
+        // unpinning restores the entry at its original time in normal history.
+        if is_pinned || move_to_top {
+            let max_sql = if is_pinned {
+                "SELECT COALESCE(MAX(pinned_order), 0) FROM clipboard_history WHERE is_pinned = 1"
+            } else {
+                "SELECT COALESCE(MAX(timestamp), 0) FROM clipboard_history WHERE is_pinned = 0"
+            };
+            let db_max: i64 = tx.query_row(max_sql, [], |row| row.get(0))?;
+            // Keep same-millisecond actions ordered across temporary and saved rows.
+            let max = items.iter().filter(|e| e.id < 0 && e.is_pinned == is_pinned)
+                .map(|e| if is_pinned { e.pinned_order } else { e.timestamp })
+                .fold(db_max, i64::max);
+            let next = max.checked_add(1).ok_or_else(|| AppError::Validation("History order overflow".into()))?;
+            if is_pinned {
+                position.pinned_order = next;
+            } else {
+                position.timestamp = next.max(now_ms());
+            }
         }
-        Ok(())
+        // Only pinning explicitly makes a temporary entry persistent. Insert
+        // and assign its rank atomically. Pinned rows do not consume the limit.
+        let mut index_image = false;
+        if id < 0 && pin == Some(true) {
+            let entry = item.ok_or_else(missing)?;
+            position.id = self.save_with_conn(&tx, entry, None)?;
+            index_image = entry.content_type == "image";
+        }
+        if position.id > 0 {
+            tx.execute(
+                "UPDATE clipboard_history SET is_pinned = ?, pinned_order = ?, timestamp = ? WHERE id = ?",
+                params![position.is_pinned, position.pinned_order, position.timestamp, position.id],
+            )?;
+        }
+        tx.commit()?;
+        if let Some(entry) = items.iter_mut().find(|e| e.id == id) {
+            entry.id = position.id;
+            entry.is_pinned = position.is_pinned;
+            entry.timestamp = position.timestamp;
+            entry.pinned_order = position.pinned_order;
+            if position.id != id { session.forget_ocr(id); }
+        }
+        Ok((position, index_image))
     }
 
-    pub fn update_pinned_order_with_conn(&self, conn: &Connection, orders: Vec<(i64, i64)>) -> Result<(), String> {
+    fn update_pinned_order_with_conn(&self, conn: &Connection, orders: &[(i64, i64)]) -> Result<(), String> {
         for (id, order) in orders {
             conn.execute(
-                "UPDATE clipboard_history SET pinned_order = ? WHERE id = ?",
+                "UPDATE clipboard_history SET pinned_order = ? WHERE id = ? AND is_pinned = 1",
                 params![order, id],
             ).map_err(|e| e.to_string())?;
         }
@@ -893,7 +960,7 @@ impl SqliteClipboardRepository {
                          AND NOT EXISTS (SELECT 1 FROM entry_tags ot WHERE ot.entry_id = ch.id
                                          AND ot.tag COLLATE NOCASE IN ('sensitive', '密码', 'password')))
                    )
-                 ORDER BY ch.timestamp DESC, ch.id DESC
+                 ORDER BY {HISTORY_ORDER}
                  LIMIT ?3"
             );
             let conn = self.conn.lock().map_err(|e| e.to_string())?;
@@ -926,9 +993,14 @@ impl SqliteClipboardRepository {
 
             // Read 500 rows at a time and release the lock while decrypting
             // so paste operations can slip in between batches.
-            if results.len() < limit as usize {
-                let mut cursor_ts = i64::MAX;
-                let mut cursor_id = i64::MAX;
+            {
+                let mut cursor = (i32::MAX, i64::MAX, i64::MAX, i64::MAX);
+                // Even a full plaintext page can be outranked by a pinned
+                // sensitive result. Only inspect rows above that page's tail.
+                let floor = results.get(limit as usize - 1)
+                    .map(|e| (e.is_pinned as i32, e.pinned_order, e.timestamp, e.id))
+                    .unwrap_or((-1, 0, 0, 0));
+                let max_results = results.len() + limit as usize;
                 let batch_size: i32 = 500;
                 let enc_like = format!("{}%", ENCRYPT_PREFIX);
                 let sql_sensitive = format!(
@@ -944,10 +1016,11 @@ impl SqliteClipboardRepository {
                          OR ch.preview LIKE ?1
                          OR ch.html_content LIKE ?1
                      )
-                       AND (?5 IS NULL OR ch.content_type = ?5)
-                       AND ((ch.timestamp < ?2) OR (ch.timestamp = ?2 AND ch.id < ?3))
-                     ORDER BY ch.timestamp DESC, ch.id DESC
-                     LIMIT ?4",
+                       AND (?2 IS NULL OR ch.content_type = ?2)
+                       AND (ch.is_pinned, ch.pinned_order, ch.timestamp, ch.id) < (?3, ?4, ?5, ?6)
+                       AND (ch.is_pinned, ch.pinned_order, ch.timestamp, ch.id) > (?7, ?8, ?9, ?10)
+                     ORDER BY {HISTORY_ORDER}
+                     LIMIT ?11",
                     cols = SEARCH_SELECT_COLS,
                     tags = sensitive_tags_sql
                 );
@@ -962,7 +1035,8 @@ impl SqliteClipboardRepository {
                         run_search_query(
                             &conn,
                             &sql_sensitive,
-                            &[&enc_like as &dyn rusqlite::ToSql, &cursor_ts, &cursor_id, &batch_size, &content_type],
+                            params![enc_like, content_type, cursor.0, cursor.1, cursor.2, cursor.3,
+                                floor.0, floor.1, floor.2, floor.3, batch_size],
                         )?
                     };
 
@@ -971,8 +1045,7 @@ impl SqliteClipboardRepository {
                     }
 
                     if let Some(last) = batch_raw.last() {
-                        cursor_ts = last.5;
-                        cursor_id = last.0;
+                        cursor = (last.7, last.11, last.5, last.0);
                     }
 
                     for raw in batch_raw {
@@ -987,19 +1060,19 @@ impl SqliteClipboardRepository {
 
                         if matches && seen.insert(entry.id) {
                             results.push(entry);
-                            if results.len() >= limit as usize {
+                            if results.len() >= max_results {
                                 break;
                             }
                         }
                     }
 
-                    if results.len() >= limit as usize {
+                    if results.len() >= max_results {
                         break;
                     }
                 }
             }
 
-            results.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then(b.id.cmp(&a.id)));
+            results.sort_by_key(history_order);
             if results.len() > limit as usize {
                 results.truncate(limit as usize);
             }
@@ -1025,7 +1098,7 @@ impl SqliteClipboardRepository {
         };
         let filter = if content_type.is_some() { "WHERE ch.content_type = ?3" } else { "" };
         let sql = format!("SELECT {columns} FROM clipboard_history ch {filter}
-                           ORDER BY ch.is_pinned DESC, ch.pinned_order DESC, ch.timestamp DESC, ch.id DESC
+                           ORDER BY {HISTORY_ORDER}
                            LIMIT ?1 OFFSET ?2");
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut history = Vec::new();
@@ -1146,16 +1219,17 @@ impl ClipboardRepository for SqliteClipboardRepository {
         Ok(())
     }
 
-    fn toggle_pin(&self, id: i64, is_pinned: bool) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        self.toggle_pin_with_conn(&conn, id, is_pinned)
-    }
-
-    fn update_pinned_order(&self, orders: Vec<(i64, i64)>) -> Result<(), String> {
+    fn update_pinned_order(&self, session: &SessionHistory, orders: Vec<(i64, i64)>) -> Result<(), String> {
         let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
-        self.update_pinned_order_with_conn(&tx, orders)?;
+        self.update_pinned_order_with_conn(&tx, &orders)?;
+        let mut items = session.0.lock().map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
+        for entry in items.iter_mut().filter(|e| e.is_pinned) {
+            if let Some((_, rank)) = orders.iter().find(|(id, _)| *id == entry.id) {
+                entry.pinned_order = *rank;
+            }
+        }
         Ok(())
     }
 
@@ -1194,5 +1268,92 @@ impl ClipboardRepository for SqliteClipboardRepository {
     fn get_entry_content_with_html(&self, id: i64) -> Result<Option<(String, String, Option<String>)>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         self.get_entry_content_with_html_with_conn(&conn, id)
+    }
+}
+
+#[cfg(test)]
+mod promotion_tests {
+    use super::*;
+
+    fn repository() -> SqliteClipboardRepository {
+        let conn = Connection::open_in_memory().unwrap();
+        super::super::migrations::run_migrations(&conn).unwrap();
+        conn.execute_batch("
+            INSERT INTO clipboard_history
+                (id, content_type, content, source_app, preview, use_count, timestamp, is_pinned, pinned_order)
+            VALUES (1,'text','card one',   'test','one',   3,1,1,5),
+                   (2,'text','card two',   'test','two',   4,2,1,4),
+                   (3,'text','card three', 'test','three', 5,3,0,0),
+                   (4,'text','card four',  'test','four',  6,4,0,0),
+                   (5,'text','card five',  'test','five',  7,5,0,0);
+        ").unwrap();
+        SqliteClipboardRepository::new(Arc::new(Mutex::new(conn)))
+    }
+
+    #[test]
+    fn actions_and_pin_changes_only_move_the_target_to_its_group_head() {
+        let repo = repository();
+        let session = SessionHistory::default();
+        let ids = || repo.get_history_list(10, 0, None).unwrap().into_iter().map(|e| e.id).collect::<Vec<_>>();
+        let (pin, _) = repo.promote_entry(&session, 2, None, true).unwrap();
+        assert_eq!((pin.pinned_order, pin.timestamp), (6, 2));
+        assert_eq!(ids(), [2, 1, 5, 4, 3]);
+        assert_eq!(repo.search("card", 1).unwrap()[0].id, 2);
+        let (normal, _) = repo.promote_entry(&session, 3, None, true).unwrap();
+        assert_eq!(ids(), [2, 1, 3, 5, 4]);
+        let (unpinned, _) = repo.promote_entry(&session, 1, Some(false), true).unwrap();
+        assert!(unpinned.timestamp > normal.timestamp);
+        assert_eq!(unpinned.pinned_order, 0);
+        assert_eq!(ids(), [2, 1, 3, 5, 4]);
+        repo.promote_entry(&session, 3, Some(true), true).unwrap();
+        assert_eq!(ids(), [3, 2, 1, 5, 4]);
+        let entry = repo.get_entry_by_id(3).unwrap().unwrap();
+        assert_eq!((entry.content.as_str(), entry.use_count), ("card three", 5));
+    }
+
+    #[test]
+    fn disabled_promotion_keeps_original_time_across_pin_and_unpin() {
+        let repo = repository();
+        let session = SessionHistory::default();
+        let (pin, _) = repo.promote_entry(&session, 4, Some(true), false).unwrap();
+        assert_eq!((pin.is_pinned, pin.pinned_order, pin.timestamp), (true, 6, 4));
+        let (normal, _) = repo.promote_entry(&session, 4, Some(false), false).unwrap();
+        assert_eq!((normal.is_pinned, normal.pinned_order, normal.timestamp), (false, 0, 4));
+        let history = repo.get_history_list(10, 0, None).unwrap();
+        assert_eq!(history.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 2, 5, 4, 3]);
+        assert_eq!((history[3].timestamp, history[3].use_count), (4, 6));
+    }
+
+    #[test]
+    fn temporary_moves_stay_in_memory_and_pinning_remaps_only_after_commit() {
+        let repo = repository();
+        let session = SessionHistory::default();
+        let mut temp = repo.get_entry_by_id(4).unwrap().unwrap();
+        temp.id = -1;
+        temp.timestamp = now_ms() + 60_000;
+        session.0.lock().unwrap().push_back(temp);
+        let (moved, _) = repo.promote_entry(&session, 5, None, true).unwrap();
+        let (temporary, _) = repo.promote_entry(&session, -1, None, true).unwrap();
+        assert!(temporary.timestamp > moved.timestamp);
+        assert_eq!(repo.get_count().unwrap(), 5);
+        repo.conn.lock().unwrap().execute_batch("
+            CREATE TRIGGER fail_pin BEFORE UPDATE OF is_pinned ON clipboard_history
+            BEGIN SELECT RAISE(ABORT, 'test failure'); END;
+        ").unwrap();
+        assert!(repo.promote_entry(&session, -1, Some(true), false).is_err());
+        assert_eq!(repo.get_count().unwrap(), 5);
+        assert_eq!(session.0.lock().unwrap()[0].id, -1);
+        repo.conn.lock().unwrap().execute_batch("DROP TRIGGER fail_pin").unwrap();
+        let (pin, _) = repo.promote_entry(&session, -1, Some(true), false).unwrap();
+        assert!(pin.id > 0 && pin.is_pinned);
+        let first = repo.get_history_list(1, 0, None).unwrap().remove(0);
+        assert_eq!((first.id, first.use_count, first.pinned_order), (pin.id, 6, 6));
+        assert!(repo.promote_entry(&session, -1, None, true).is_err());
+        repo.update_pinned_order(&session, vec![(pin.id, 2)]).unwrap();
+        assert_eq!(session.0.lock().unwrap()[0].pinned_order, 2);
+        let (unpinned, _) = repo.promote_entry(&session, pin.id, Some(false), false).unwrap();
+        assert_eq!(unpinned.timestamp, temporary.timestamp);
+        let items = session.0.lock().unwrap();
+        assert_eq!((items[0].id, items[0].is_pinned, items[0].timestamp), (pin.id, false, unpinned.timestamp));
     }
 }

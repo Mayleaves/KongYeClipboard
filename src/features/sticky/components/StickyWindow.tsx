@@ -2,7 +2,9 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
-import { ClipboardPaste, Pin, PinOff, X } from "lucide-react";
+import { ClipboardPaste, Link, Pin, PinOff, X } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { webAddress } from "../../clipboard/lib/clipboardLink";
 import type { StickyEntry } from "../../../shared/types/sticky";
 import { StickyManager } from "../StickyManager";
 
@@ -24,8 +26,14 @@ export default function StickyWindow() {
     const [isAlwaysOnTop, setIsAlwaysOnTop] = useState(false);
     const [showToolbar, setShowToolbar] = useState(false);
     const [pasteFeedback, setPasteFeedback] = useState(false);
-    const [saveError, setSaveError] = useState(false);
-    const saveErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const [errorMessage, setErrorMessage] = useState("");
+    const errorTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const showError = useCallback((message: string) => {
+        setErrorMessage(message);
+        if (errorTimer.current) clearTimeout(errorTimer.current);
+        errorTimer.current = setTimeout(() => setErrorMessage(""), 3000);
+    }, []);
+    useEffect(() => () => { if (errorTimer.current) clearTimeout(errorTimer.current); }, []);
     // Text stickies are directly editable: the draft mirrors entry.content
     // and is flushed to the DB on blur / Ctrl+Enter.
     const [draftContent, setDraftContent] = useState("");
@@ -143,11 +151,9 @@ export default function StickyWindow() {
             emit("sticky-updated", { id: stickyId }).catch(() => {});
         } catch (err) {
             console.error("Save sticky edit failed:", err);
-            setSaveError(true);
-            if (saveErrorTimerRef.current) clearTimeout(saveErrorTimerRef.current);
-            saveErrorTimerRef.current = setTimeout(() => setSaveError(false), 3000);
+            showError("保存失败，内容未写入");
         }
-    }, [stickyId, entry, draftContent]);
+    }, [stickyId, entry, draftContent, showError]);
 
     // Paste: copy the current (possibly just-edited) content to clipboard,
     // persist any pending edit, then hide sticky and simulate paste keystroke
@@ -242,6 +248,12 @@ export default function StickyWindow() {
     }
 
     const isImage = entry.content_type === "image";
+    // Always use the current draft. Editing or removing the address must
+    // never leave a stale, invisible URL attached to the note.
+    const lines = isImage ? [] : draftContent.trim().split(/\r?\n/, 3);
+    const address = lines.length === 1 ? webAddress(lines[0])
+        : entry.content_type === "rich_text" && lines.length === 2 && !webAddress(lines[0])
+            ? webAddress(lines[1]) : null;
     const btnBase = {
         width: 24, height: 24,
         border: "none", borderRadius: 4,
@@ -294,6 +306,12 @@ export default function StickyWindow() {
                     }
                 }}
             >
+                {address && (
+                    <button className="sticky-toolbar-btn" style={btnBase} title="直达链接" aria-label="直达链接"
+                        onClick={() => void openUrl(address).catch(() => showError("无法在默认浏览器中打开此链接"))}>
+                        <Link size={14} />
+                    </button>
+                )}
                 <button className="sticky-toolbar-btn" onMouseDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); handlePaste(); }} title="粘贴到光标处" style={{ ...btnBase, color: pasteFeedback ? "var(--accent-color, #0078d4)" : btnBase.color }}><ClipboardPaste size={14} /></button>
                 <button className="sticky-toolbar-btn" onMouseDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); toggleAlwaysOnTop(); }} title={isAlwaysOnTop ? "取消置顶" : "置顶"} style={{ ...btnBase, background: isAlwaysOnTop ? "var(--accent-color, #0078d4)" : btnBase.background, color: isAlwaysOnTop ? "#fff" : btnBase.color }}>{isAlwaysOnTop ? <PinOff size={14} /> : <Pin size={14} />}</button>
                 <button className="sticky-toolbar-btn" onMouseDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); handleClose(); }} title="关闭" style={btnBase}><X size={14} /></button>
@@ -341,7 +359,7 @@ export default function StickyWindow() {
                 )}
             </div>
 
-            {saveError && (
+            {errorMessage && (
                 <div style={{
                     position: "absolute",
                     bottom: 10, left: 12, right: 12,
@@ -353,7 +371,7 @@ export default function StickyWindow() {
                     color: "var(--text-error, #c0392b)",
                     textAlign: "center",
                 }}>
-                    保存失败，内容未写入
+                    {errorMessage}
                 </div>
             )}
         </div>

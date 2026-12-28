@@ -32,6 +32,7 @@ export function settingValues(p: SettingsPanelProps): SettingValues {
     privacy_protection_custom_rules: p.privacyProtectionCustomRules,
     color_mode: p.colorMode, language: p.language, compact_mode: p.compactMode,
     window_shadow_enabled: p.windowShadowEnabled, show_source_app_icon: p.showSourceAppIcon,
+    show_type_badge: p.showTypeBadge,
     vibrancy_enabled: p.vibrancyEnabled, clipboard_item_font_size: p.clipboardItemFontSize,
     clipboard_tag_font_size: p.clipboardTagFontSize,
     ...Object.fromEntries(appOptions.map(({key}) => [key, raw["app." + key] || ""]))

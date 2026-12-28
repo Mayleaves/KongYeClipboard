@@ -88,8 +88,26 @@
 }
 
 .history-item:hover .item-actions,
-.history-item.selected .item-actions {
+.history-item.selected .item-actions,
+.history-item .item-actions:has(:focus-visible) {
     opacity: 1;
+}
+
+/* Portaled outside the scrolling list and the transformed card. */
+.clipboard-action-tip {
+    position: fixed;
+    z-index: 1000;
+    pointer-events: none;
+    width: max-content;
+    max-width: calc(100vw - 12px);
+    box-sizing: border-box;
+    padding: 4px 8px;
+    font: 400 12px/1.4 var(--font-main);
+    color: var(--text-primary);
+    background: rgb(var(--surface-color-rgb));
+    border: 1px solid var(--line-strong);
+    border-radius: 5px;
+    box-shadow: var(--shadow-sm);
 }
 
 .source-app-icon {
@@ -129,15 +147,27 @@
 }
 
 .clipboard-link-title {
-  color: var(--accent-color);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  color: var(--text-primary);
+  font-weight: 400;
+  font-size: inherit;
 }
 
 .clipboard-link-title + .clipboard-link-address {
-  margin-top: 4px;
+  position: relative;
+  padding-inline-start: calc(1em + 5px);
+  margin-top: 3px;
   font-size: max(11px, 0.92em);
   color: var(--text-secondary);
+}
+
+.clipboard-link-icon {
+  position: absolute;
+  inset-inline-start: 0;
+  top: calc((1lh - 1em) / 2);
+  width: 1em;
+  height: 1em;
+  color: var(--accent-color);
+  pointer-events: none;
 }
 
 .compact .clipboard-link {
@@ -146,6 +176,8 @@
 
 .compact .clipboard-link:has(.clipboard-link-title) > div {
   margin-top: 0;
+  /* The fixed 44px card has 36px of content space for both lines. */
+  line-height: min(1.3em, 18px);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

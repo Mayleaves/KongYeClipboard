@@ -7,6 +7,8 @@ pub mod ui_cmd;
 #[cfg(windows)]
 pub(crate) mod window_frame;
 #[cfg(windows)]
+pub(crate) mod window_glass;
+#[cfg(windows)]
 mod window_shadow;
 pub mod hotkey_cmd;
 pub mod clipboard_cmd;

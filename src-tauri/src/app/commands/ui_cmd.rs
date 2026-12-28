@@ -214,19 +214,29 @@ pub fn set_theme(
         unsafe {
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_mode as *const _ as _, std::mem::size_of::<BOOL>() as u32);
         }
-        if window.label() == "main" || is_preview {
-            // SetWindowSubclass must run on the thread owning this HWND.
+        let clipped_glass = if window.label() == "main" || is_preview {
+            // Both the shadow subclass and the compositor belong to Tao's UI
+            // thread. Report success only after attaching the native visual.
             let host = window.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
             window.run_on_main_thread(move || {
-                if let Ok(handle) = host.hwnd() {
-                    super::window_frame::apply(HWND(handle.0), build, show_shadow);
-                }
+                let Ok(handle) = host.hwnd() else { return };
+                let hwnd = HWND(handle.0);
+                super::window_frame::apply(hwnd, build, show_shadow);
+                let applied = build >= 22000 &&
+                    super::window_glass::apply(host.label(), hwnd, use_vibrancy, is_dark);
+                let _ = tx.send(applied);
             }).map_err(|e| AppError::Internal(e.to_string()))?;
-        }
+            rx.recv().map_err(|e| AppError::Internal(e.to_string()))?
+        } else {
+            false
+        };
 
         // window-vibrancy discards the native result. Only use transparent
         // surfaces when Windows has accepted the backdrop for this window.
-        let applied = if !use_vibrancy {
+        let applied = if clipped_glass {
+            true
+        } else if !use_vibrancy {
             if build >= 22000 {
                 let _ = window_vibrancy::clear_mica(&window);
             } else {

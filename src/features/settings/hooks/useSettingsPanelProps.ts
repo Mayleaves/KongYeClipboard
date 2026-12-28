@@ -122,6 +122,8 @@ export const useSettingsPanelProps = ({
     setWindowShadowEnabled: state.setWindowShadowEnabled,
     showSourceAppIcon: state.showSourceAppIcon,
     setShowSourceAppIcon: state.setShowSourceAppIcon,
+    showTypeBadge: state.showTypeBadge,
+    setShowTypeBadge: state.setShowTypeBadge,
     compactMode: state.compactMode,
     setCompactMode: state.setCompactMode,
     clipboardItemFontSize: state.clipboardItemFontSize,

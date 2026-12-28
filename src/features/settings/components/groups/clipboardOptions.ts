@@ -94,10 +94,10 @@ export const clipboardOptions: SettingOption[] = [
     },
     {
         key: "move_to_top_after_paste", section: "paste",
-        label: ["粘贴后移到最前", "貼上後移到最前", "Move pasted entries to the top"],
-        hint: ["移到置顶区下方，粘贴后删除优先。",
-            "移到釘選區下方，貼上後刪除優先。",
-            "Move entries pasted from the list to the top of unpinned history. Delete after pasting takes priority."]
+        label: ["粘贴或点击操作后移到最前", "貼上或點選操作後移到最前", "Move to top after pasting or using a card action"],
+        hint: ["记录移到所在分组最前。粘贴后删除优先。",
+            "紀錄移到所在分組最前。貼上後刪除優先。",
+            "Move the entry to the top of its group. Delete after pasting takes priority."]
     },
     {
         key: "quick_paste_enabled", section: "paste",

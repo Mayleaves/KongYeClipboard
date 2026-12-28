@@ -5,19 +5,18 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { Link, ScanText } from "lucide-react";
 import { useUIStore } from "../../../shared/store/uiStore";
 import type { ClipboardEntry } from "../../../shared/types";
-import { truncation, webAddress } from "../lib/clipboardLink";
+import { webAddress, type LinkPreview } from "../lib/clipboardLink";
+import { isSensitiveHiddenEntry } from "../../../shared/store/batchStore";
 
-export default function ClipboardQuickAction({ item, t }: {
+export default function ClipboardQuickAction({ item, link, onPromote, t }: {
     item: ClipboardEntry;
+    link: LinkPreview | null;
+    onPromote: () => void;
     t: (key: string) => string;
 }) {
     const press = useRef<{ x: number; y: number } | null>(null);
     const isImage = item.content_type === "image";
-    const truncated = !isImage && item.content.endsWith(truncation);
-    if (!isImage) {
-        if (!["url", "link", "text", "rich_text"].includes(item.content_type)) return null;
-        if (!webAddress(truncated ? item.content.slice(0, -truncation.length) : item.content)) return null;
-    }
+    if (!isImage && !link) return null;
 
     const label = t(isImage ? "recognize_image" : "open_link");
     const activate = async () => {
@@ -25,8 +24,11 @@ export default function ClipboardQuickAction({ item, t }: {
             useUIStore.getState().setOcrEntryId(item.id);
             return;
         }
+        if (!link || isSensitiveHiddenEntry(item)) return;
+        onPromote();
         try {
-            const content = truncated ? await invoke<string>("get_clipboard_content", { id: item.id }) : item.content;
+            const content = link.truncated ? await invoke<string>("get_clipboard_content", { id: item.id }) : link.address;
+            if (isSensitiveHiddenEntry(item)) return;
             const url = webAddress(content);
             if (!url) throw new Error("Invalid URL");
             await openUrl(url);
@@ -43,7 +45,6 @@ export default function ClipboardQuickAction({ item, t }: {
         <button
             className="btn-icon"
             type="button"
-            title={label}
             aria-label={label}
             onPointerDown={e => {
                 if (e.button !== 0) return;

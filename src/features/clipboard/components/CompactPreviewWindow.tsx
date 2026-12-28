@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { Lock } from "lucide-react";
 import ClipboardItemHeader from "./ClipboardItemHeader";
+import HoverVideo from "./HoverVideo";
 import { useWindowOutline } from "../../../shared/hooks/useWindowOutline";
 import { applyWindowTheme, type WindowAppearance } from "../../../shared/lib/windowTheme";
 import HtmlContent from "../../../shared/components/HtmlContent";
@@ -19,22 +20,6 @@ const translate = (key: string, language?: string) => {
     const k = key as keyof typeof translations["zh"];
     const table = (translations as any)[language ?? "en"];
     return (table && table[k]) || (translations as any).en[k] || key;
-};
-
-const seekVideoPreviewFrame = (video: HTMLVideoElement | null) => {
-    if (!video) return;
-    const duration = video.duration;
-    if (!Number.isFinite(duration) || duration <= 0) return;
-    const maxSeek = Math.max(duration - 0.05, 0);
-    if (maxSeek <= 0) return;
-    const preferred = Math.min(duration * 0.1, 2);
-    const target = Math.min(Math.max(preferred, 0.1), maxSeek);
-    if (target <= 0) return;
-    try {
-        video.currentTime = target;
-    } catch {
-        // Ignore seek errors; the first frame remains a valid fallback.
-    }
 };
 
 const applyTheme = (payload: CompactPreviewPayload) => {
@@ -70,12 +55,13 @@ const CompactPreviewWindow = () => {
     const richSnapshotFallbackTimerRef = useRef<number | null>(null);
     const requestIdRef = useRef(0);
     const lastEmittedSizeRef = useRef<{ width: number; height: number } | null>(null);
+    const link = useMemo(() => !payload || payload.masked ? null
+        : clipboardLink(payload.contentType, payload.content, payload.htmlContent), [payload]);
     const textPreview = useMemo(() => {
         if (!payload || payload.masked) return null;
-        const link = clipboardLink(payload.contentType, payload.content, payload.htmlContent);
         if (link) return <ClipboardLink link={link} />;
         return renderCodePreview(payload.contentType, payload.content || payload.preview || "", "popover");
-    }, [payload]);
+    }, [payload, link]);
 
     const richTextFallback = useMemo(() => {
         if (textPreview || !payload || payload.masked || payload.contentType !== "rich_text" || !payload.htmlContent) return null;
@@ -100,7 +86,8 @@ const CompactPreviewWindow = () => {
             if (!cancelled) applyWindowTheme(payload);
         });
         const offClear = listen<number>("compact-preview-clear", ({ payload: id }) => {
-            if (id !== requestIdRef.current) return;
+            // A newer hover can be cancelled before its update was delivered.
+            if (id < requestIdRef.current) return;
             setPayload(null);
         });
         const setupPromise = (async () => {
@@ -169,7 +156,8 @@ const CompactPreviewWindow = () => {
                 const shell = container.getBoundingClientRect();
                 const box = content.getBoundingClientRect();
                 const chromeX = shell.width - box.width;
-                const chromeY = shell.height - box.height;
+                const controls = content.querySelector<HTMLElement>(".preview-video-controls");
+                const chromeY = shell.height - box.height + (controls?.offsetHeight ?? 0);
                 const hasOcr = !!container.querySelector(".preview-ocr");
                 const maxCardWidth = Math.min(maxWidth, readCssPx("--preview-media-max-width", 520));
                 const availableWidth = Math.max(1, maxCardWidth - chromeX);
@@ -269,21 +257,9 @@ const CompactPreviewWindow = () => {
             );
         }
         if (payload.contentType === "video") {
-            const src = payload.content.startsWith("data:")
-                ? payload.content
-                : (toTauriLocalImageSrc(payload.content) || payload.content);
-            return (
-                <video
-                    src={src}
-                    preload="metadata"
-                    muted
-                    playsInline
-                    onLoadedMetadata={(e) => {
-                        seekVideoPreviewFrame(e.currentTarget);
-                        requestResize();
-                    }}
-                />
-            );
+            const src = toTauriLocalImageSrc(payload.content) ||
+                (/^(?:data:video\/|blob:|asset:|https?:\/\/asset\.localhost\/)/i.test(payload.content) ? payload.content : "");
+            return <HoverVideo src={src} onSize={requestResize} language={payload.language} />;
         }
         if (payload.contentType === "rich_text" && payload.htmlContent) {
             if (effectiveRichImageFallbackSrc) {
@@ -339,6 +315,7 @@ const CompactPreviewWindow = () => {
     }, [payload, textPreview, richTextFallback, effectiveRichImageFallbackSrc, effectiveRichTextSnapshotSrc, requestResize]);
 
     if (!payload) return null;
+    const displayType = link ? "url" : textPreview ? "code" : payload.contentType;
     const isMedia = !payload.masked && (payload.contentType === "image" || payload.contentType === "video" || !!effectiveRichImageFallbackSrc);
     const reportPointer = (inside: boolean) => {
         void emitTo("main", "compact-preview-pointer", { id: payload.requestId, inside }).catch(() => {});
@@ -351,9 +328,10 @@ const CompactPreviewWindow = () => {
         <div className="compact-preview-root"
             onMouseEnter={() => reportPointer(true)} onMouseLeave={() => reportPointer(false)}>
             <div ref={containerRef} data-request={payload.requestId} className={classes}>
-                <div className="preview-sheet" role="group" aria-label={translate(`type_${payload.contentType}`, payload.language)}>
+                <div className="preview-sheet" role="group" aria-label={translate(payload.masked ? "tag_masked" : `type_${displayType}`, payload.language)}>
                     <ClipboardItemHeader sourceApp={payload.sourceApp} sourceAppIcon={payload.sourceAppIcon}
-                        contentType={payload.contentType} timestamp={payload.timestamp} language={payload.language} pinned={payload.pinned} />
+                        contentType={displayType} masked={payload.masked} showTypeBadge={payload.showTypeBadge}
+                        timestamp={payload.timestamp} language={payload.language} pinned={payload.pinned} />
                     <div ref={contentRef} className="popover-content" key={payload.requestId}>{content}</div>
                     {!payload.masked && payload.contentType === "image" && payload.entryId != null && (
                         <ImagePreviewText key={`ocr-${payload.requestId}`} id={payload.entryId} t={key => translate(key, payload.language)} />

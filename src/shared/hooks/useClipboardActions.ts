@@ -6,12 +6,17 @@ import type { ClipboardEntry } from "../types";
 import { selectMainView, useUIStore } from "../store/uiStore";
 import type { VirtualClipboardListHandle } from "../../features/clipboard/types";
 import { StickyManager } from "../../features/sticky/StickyManager";
+import { isSensitiveHiddenEntry } from "../store/batchStore";
+import { useHistoryStore } from "../store/historyStore";
+import { useSettingsStore } from "../store/settingsStore";
+import { clipboardLink, truncation, type LinkPreview } from "../../features/clipboard/lib/clipboardLink";
+
+type EntryPosition = Pick<ClipboardEntry, "id" | "is_pinned" | "timestamp" | "pinned_order">;
 
 interface UseClipboardActionsOptions {
   t: (key: string) => string;
   pushToast: (msg: string, duration?: number) => number;
   deleteAfterPaste: boolean;
-  moveToTopAfterPaste: boolean;
   setSearch: (val: string) => void;
   setHistory: Dispatch<SetStateAction<ClipboardEntry[]>>;
   virtualListRef: RefObject<VirtualClipboardListHandle | null>;
@@ -22,7 +27,6 @@ export const useClipboardActions = ({
   t,
   pushToast,
   deleteAfterPaste,
-  moveToTopAfterPaste,
   setSearch,
   setHistory,
   virtualListRef,
@@ -53,6 +57,7 @@ export const useClipboardActions = ({
           document.activeElement.blur();
         }
 
+        const { moveToTopAfterPaste } = useSettingsStore.getState();
         await invoke("copy_to_clipboard", {
           content,
           contentType,
@@ -88,7 +93,7 @@ export const useClipboardActions = ({
         }
       }
     },
-    [deleteAfterPaste, moveToTopAfterPaste, pushToast, setHistory, setSearch, t]
+    [deleteAfterPaste, pushToast, setHistory, setSearch, t]
   );
 
   const copyToClipboard = useCallback(
@@ -168,41 +173,73 @@ export const useClipboardActions = ({
     [pushToast, setHistory]
   );
 
-  const togglePin = useCallback(
-    async (e: ReactMouseEvent, id: number, currentPinned: boolean) => {
-      e.stopPropagation();
+  // A toolbar action only changes the item's position. It must never trigger
+  // the paste pipeline (including delete-after-use or clipboard writes).
+  const promoteEntry = useCallback(
+    async (id: number, isPinned?: boolean) => {
+      // Memoized cards may outlive a settings change. Read the same live
+      // preference for each action, and always allow explicit pin changes.
+      const moveToTop = useSettingsStore.getState().moveToTopAfterPaste;
+      if (!moveToTop && isPinned === undefined) return;
       try {
-        await invoke("toggle_clipboard_pin", { id, isPinned: !currentPinned });
-        setHistory((prev) =>
-          prev
-            .map((item) =>
-              item.id === id ? { ...item, is_pinned: !currentPinned } : item
-            )
-            .sort((a, b) => {
-              if (a.is_pinned === b.is_pinned) return b.timestamp - a.timestamp;
-              return a.is_pinned ? -1 : 1;
-            })
-        );
-      } catch (err) {
-        const errorMsg =
-          (currentPinned ? "取消固定失败" : "固定失败") + ": " + (err?.toString() || "");
-        pushToast(errorMsg, 3000);
+        const position = isPinned === undefined
+          ? await invoke<EntryPosition>("promote_clipboard_entry", { id })
+          : await invoke<EntryPosition>("toggle_clipboard_pin", { id, isPinned, moveToTop });
+        useHistoryStore.setState(state => {
+          const item = state.history.find(row => row.id === id);
+          const orderRevision = state.orderRevision + 1;
+          if (!item) return { orderRevision };
+          const history = state.history.filter(row => row.id !== id && row.id !== position.id);
+          const first = position.is_pinned ? 0 : history.findIndex(row =>
+            !row.is_pinned && (row.timestamp < position.timestamp ||
+              (row.timestamp === position.timestamp && row.id < position.id)));
+          history.splice(first < 0 ? history.length : first, 0, { ...item, ...position });
+          // Pinning a session-only row can give it its first database ID.
+          const newlySaved = id < 0 && position.id > 0 && !state.history.some(row => row.id === position.id);
+          return {
+            history, orderRevision,
+            currentOffset: state.currentOffset + Number(newlySaved),
+            editingTagsId: state.editingTagsId === id ? position.id : state.editingTagsId
+          };
+        });
+        if (!moveToTop) return;
+        if (position.is_pinned) virtualListRef.current?.scrollToTop();
+        else virtualListRef.current?.scrollToItem(0, "start");
+      } catch {
+        pushToast(t("tag_failed"), 3000);
       }
     },
-    [pushToast, setHistory]
+    [pushToast, t, virtualListRef]
+  );
+
+  const togglePin = useCallback(
+    (e: ReactMouseEvent, id: number, currentPinned: boolean) => {
+      e.stopPropagation();
+      return promoteEntry(id, !currentPinned);
+    },
+    [promoteEntry]
   );
 
   const createSticky = useCallback(
-    async (item: ClipboardEntry) => {
+    async (item: ClipboardEntry, link: LinkPreview | null) => {
+      if (isSensitiveHiddenEntry(item) || (item.is_external && item.file_preview_exists === false)) return;
       let content = item.content;
-      if (!content) {
-        // List payloads carry only thumbnails for base64 images.
+      if (!content || content.endsWith(truncation)) {
+        // The list omits full image data and may shorten long URLs.
         content = await invoke<string>("get_clipboard_content", { id: item.id }).catch(() => "");
+        if (isSensitiveHiddenEntry(item)) return;
+        if (!content) {
+          pushToast(t("tag_failed"), 3000);
+          return;
+        }
+        link = clipboardLink(item.content_type, content, item.html_content);
       }
+      // Desktop notes have editable plain text, without the original HTML.
+      if (link) content = link.title ? `${link.title}\n${link.address}` : link.address;
       await StickyManager.createSticky(content, item.content_type);
       onStickyCreated?.();
     },
-    [onStickyCreated]
+    [onStickyCreated, pushToast, t]
   );
 
   const handleUpdateTags = useCallback(
@@ -230,6 +267,7 @@ export const useClipboardActions = ({
     openContent,
     deleteEntry,
     togglePin,
+    promoteEntry,
     createSticky,
     handleUpdateTags
   };

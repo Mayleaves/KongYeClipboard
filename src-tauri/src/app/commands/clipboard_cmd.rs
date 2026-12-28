@@ -1,7 +1,7 @@
 use tauri::{AppHandle, Manager, Emitter, State};
 use crate::app_state::{SessionHistory, AppDataDir, EncryptionQueueState};
 use crate::database::{self, DbState, has_sensitive_tag};
-use crate::infrastructure::repository::clipboard_repo::ClipboardRepository;
+use crate::infrastructure::repository::clipboard_repo::{ClipboardPosition, ClipboardRepository};
 use crate::infrastructure::repository::tag_repo::TagRepository;
 use crate::error::{AppResult, AppError};
 use crate::services::encryption_queue::{EncryptionAction, EncryptionJob};
@@ -23,57 +23,36 @@ fn truncate_chars_with_suffix(text: &str, max_chars: usize, suffix: &str) -> Str
 }
 
 #[tauri::command]
-pub fn toggle_clipboard_pin(
+pub async fn promote_clipboard_entry(
+    state: State<'_, DbState>,
+    session: State<'_, SessionHistory>,
+    id: i64,
+) -> AppResult<ClipboardPosition> {
+    let (position, _) = state.repo.promote_entry(session.inner(), id, None, true)?;
+    Ok(position)
+}
+
+#[tauri::command]
+pub async fn toggle_clipboard_pin(
     app_handle: AppHandle,
     state: State<'_, DbState>,
     session: State<'_, SessionHistory>,
-    app_data_dir: State<'_, AppDataDir>,
     id: i64,
     is_pinned: bool,
-) -> AppResult<()> {
-    let mut real_id = id;
-    let mut entry_to_save = None;
-
-    {
-        let mut session_items = session.inner().0.lock().unwrap();
-        if let Some(item) = session_items.iter_mut().find(|i| i.id == id) {
-            item.is_pinned = is_pinned;
-            if id < 0 && is_pinned {
-                entry_to_save = Some(item.clone());
-            }
+    move_to_top: Option<bool>,
+) -> AppResult<ClipboardPosition> {
+    let (position, index_image) = state.repo.promote_entry(
+        session.inner(), id, Some(is_pinned), move_to_top.unwrap_or(true),
+    )?;
+    if id != position.id {
+        crate::services::paste_queue::remap(&app_handle, id, position.id);
+        if index_image {
+            super::history_cmd::invalidate_image_cache(id);
+            super::history_cmd::invalidate_image_cache(position.id);
+            crate::services::image_ocr::enqueue(&app_handle, position.id);
         }
     }
-    
-    let conn = state.conn.lock().unwrap();
-
-    if let Some(entry) = entry_to_save {
-        let data_dir = app_data_dir.0.lock().unwrap().clone();
-        if let Ok(new_id) = state.repo.save_with_conn(&conn, &entry, Some(&data_dir)) {
-             real_id = new_id;
-             if let Ok(deleted_ids) = state.repo.enforce_limit_with_conn(&conn, Some(&data_dir)) {
-                 for deleted_id in deleted_ids {
-                     crate::services::paste_queue::remove(&app_handle, deleted_id);
-                     let _ = app_handle.emit("clipboard-removed", deleted_id);
-                 }
-             }
-             {
-                 let mut session_items = session.inner().0.lock().unwrap();
-                 if let Some(item) = session_items.iter_mut().find(|i| i.id == id) {
-                     item.id = new_id;
-                     session.forget_ocr(id);
-                 }
-             }
-             if entry.content_type == "image" {
-                 crate::services::image_ocr::enqueue(&app_handle, new_id);
-             }
-             crate::services::paste_queue::remap(&app_handle, id, new_id);
-        }
-    }
-
-    if real_id > 0 {
-        state.repo.toggle_pin_with_conn(&conn, real_id, is_pinned).map_err(AppError::from)?;
-    }
-    Ok(())
+    Ok(position)
 }
 
 #[tauri::command]

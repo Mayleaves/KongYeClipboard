@@ -1,7 +1,9 @@
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowRight, ChevronRight, History, Search, X } from "lucide-react";
+import { ArrowRight, ChevronRight, ExternalLink, History, Link, Pin, Search, StickyNote, Tag, X } from "lucide-react";
+import ClipboardItemActions from "../../clipboard/components/ClipboardItemActions";
+import { translations } from "../../../locales";
 import { useWideLayout } from "../../../shared/hooks/useWideLayout";
 import { useUIStore, type SettingsRoute, type SettingsSection } from "../../../shared/store/uiStore";
 import { caption, optionsByKey, settingsCatalog, type SettingOption } from "./settingsCatalog";
@@ -129,6 +131,8 @@ export interface SettingsPanelProps {
     setWindowShadowEnabled: (val: boolean) => void;
     showSourceAppIcon: boolean;
     setShowSourceAppIcon: (val: boolean) => void;
+    showTypeBadge: boolean;
+    setShowTypeBadge: (val: boolean) => void;
 
     compactMode: boolean;
     setCompactMode: (val: boolean) => void;
@@ -152,6 +156,8 @@ const searchAliases: Record<string, string> = {
     quick_paste_enabled: "数字快贴 快速粘贴 快算粘贴",
     disable_hotkeys_fullscreen: "游戏 遊戲",
     compact_mode: "紧凑 精简 紧密",
+    show_type_badge: "类型标签 类型图标 類型標籤 類型圖示 badge",
+    move_to_top_after_paste: "粘贴后移到最前 置顶 取消置顶 釘選 移到第一条",
     privacy_protection: "隐私打码 密码 脱敏 遮罩",
     popup_position: "跟随鼠标 光标 居中 游標",
     persistent_limit: "数量 上限 条数",
@@ -169,13 +175,28 @@ function Comparison({ change }: { change: Change }) {
     </span>;
 }
 
+const moveActions = [
+    [Link, "open_link"], [StickyNote, "pin_to_desktop"], [ExternalLink, "open"], [Pin, "pin"], [Tag, "tags"]
+] as const;
+
 function LabelWithHint({hintKey}: {hintKey: string}) {
     const language = useContext(SettingsLanguage);
     const item = optionsByKey.get(hintKey);
     if (!item) return null;
     return <span className="item-label-group">
         <span id={"setting-title-" + hintKey} className="item-label">{caption(item.label, language)}</span>
-        <span id={"setting-help-" + hintKey} className="hint">{caption(item.hint, language)}</span>
+        <span id={"setting-help-" + hintKey} className="hint">
+            {hintKey === "move_to_top_after_paste" && (
+                <ClipboardItemActions legend>
+                    {moveActions.map(([Icon, key]) => (
+                        <span className="move-action-icon" key={key} role="img" aria-label={translations[language][key]}>
+                            <Icon size={key === "open_link" ? 13 : 12} aria-hidden />
+                        </span>
+                    ))}
+                </ClipboardItemActions>
+            )}
+            {caption(item.hint, language)}
+        </span>
     </span>;
 }
 
@@ -267,6 +288,7 @@ const SettingsPanel = (props: SettingsPanelProps) => {
     const results = search ? settingsCatalog.filter(option => {
         const value = valueLabel(props, option.key, current[option.key]);
         const keywords = [caption(option.label, language), caption(option.hint, language), searchAliases[option.key],
+            option.key === "move_to_top_after_paste" ? moveActions.map(([, key]) => t(key)).join(" ") : "",
             t("pref_" + option.section), option.key.replace(/_/g, " "), value].join(" ").toLowerCase();
         return search.split(/\s+/).every(word => keywords.includes(word));
     }) : [];

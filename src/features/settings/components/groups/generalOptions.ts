@@ -106,6 +106,12 @@ export const generalOptions: SettingOption[] = [
             "In the full list, show the source app icon when available. Turn off to use the content type icon."]
     },
     {
+        key: "show_type_badge", section: "appearance",
+        label: ["显示类型标记", "顯示類型標記", "Show type badges"],
+        hint: ["用彩色标记区分文字、图片、链接等。", "用彩色標記區分文字、圖片、連結等。",
+            "Use colored badges to identify text, images, links and other content."]
+    },
+    {
         key: "compact_mode", section: "appearance",
         label: ["紧凑模式", "精簡模式", "Compact mode"],
         hint: ["隐藏来源，每条文字最多显示两行。", "隱藏來源，每筆文字最多顯示兩行。",

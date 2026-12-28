@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction, MouseEvent, ReactNode } from "react";
 import type { DragControls } from "framer-motion";
 import ClipboardItem from "../../features/clipboard/components/ClipboardItem";
 import type { ClipboardEntry } from "../types";
+import type { LinkPreview } from "../../features/clipboard/lib/clipboardLink";
 
 interface UseClipboardItemRendererOptions {
   copyToClipboard: (
@@ -18,7 +19,8 @@ interface UseClipboardItemRendererOptions {
   openContent: (item: ClipboardEntry) => void;
   togglePin: (event: MouseEvent, id: number, isPinned: boolean) => void;
   deleteEntry: (event: MouseEvent, id: number) => void;
-  createSticky: (item: ClipboardEntry) => void;
+  createSticky?: (item: ClipboardEntry, link: LinkPreview | null) => void;
+  promoteEntry: (id: number) => void;
   setEditingTagsId: Dispatch<SetStateAction<number | null>>;
   tagInput: string;
   setTagInput: Dispatch<SetStateAction<string>>;
@@ -42,6 +44,7 @@ export const useClipboardItemRenderer = ({
   togglePin,
   deleteEntry,
   createSticky,
+  promoteEntry,
   setEditingTagsId,
   tagInput,
   setTagInput,
@@ -82,16 +85,12 @@ export const useClipboardItemRenderer = ({
           }}
           onTogglePin={(e) => togglePin(e, item.id, item.is_pinned)}
           onDelete={(e) => deleteEntry(e, item.id)}
-          onStickyCreate={createSticky ? (e: MouseEvent) => { e.stopPropagation(); createSticky(item); } : undefined}
+          onStickyCreate={createSticky ? link => createSticky(item, link) : undefined}
+          onPromote={() => promoteEntry(item.id)}
           onExternalMissing={markExternalMissing}
           onToggleTagEditor={(e) => {
             e.stopPropagation();
-            console.log('Toggling tag editor for item:', item.id);
-            setEditingTagsId((prev: any) => {
-              const nextId = prev === item.id ? null : item.id;
-              console.log('New editing ID:', nextId);
-              return nextId;
-            });
+            setEditingTagsId(prev => prev === item.id ? null : item.id);
           }}
           onTagInput={setTagInput}
           onTagAdd={() => {
@@ -122,6 +121,7 @@ export const useClipboardItemRenderer = ({
       togglePin,
       deleteEntry,
       createSticky,
+      promoteEntry,
       setEditingTagsId,
       setTagInput,
       handleUpdateTags,

@@ -967,6 +967,10 @@ pub fn handle_global_shortcut(app: &AppHandle, shortcut: &tauri_plugin_global_sh
 
 pub fn handle_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
     match event {
+        #[cfg(windows)]
+        tauri::WindowEvent::Destroyed => {
+            crate::app::commands::window_glass::release(window.label());
+        }
         tauri::WindowEvent::Focused(focused) => {
             if window.label() != "main" {
                 return;

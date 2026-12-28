@@ -34,7 +34,7 @@ export const useHistoryFetch = ({
   const ready = (settingsLoaded || !!settingsLoadError) && !showTagManager &&
     !isComposing && search.trim() === query;
 
-  const fetchHistory = useCallback(async (reset = true) => {
+  const fetchHistory = useCallback(async (reset = true): Promise<void> => {
     const state = useHistoryStore.getState();
     const offset = reset ? 0 : Math.min(state.currentOffset, state.history.length);
     if (!reset && (loading.current || !state.hasMore || query ||
@@ -54,6 +54,8 @@ export const useHistoryFetch = ({
           limit: PAGE_SIZE
         });
         if (seq !== fetchSeq.current) return;
+        // A toolbar action committed while this snapshot was in flight.
+        if (state.orderRevision !== useHistoryStore.getState().orderRevision) return fetchHistory(true);
         const imageMatchQuery = query.toLowerCase();
         useHistoryStore.setState({
           history: tagOnly ? data : data.map(item =>
@@ -67,6 +69,11 @@ export const useHistoryFetch = ({
           limit: PAGE_SIZE + 1, offset, contentType
         });
         if (seq !== fetchSeq.current) return;
+        if (state.orderRevision !== useHistoryStore.getState().orderRevision) {
+          lastRequestedOffset.current = null;
+          loading.current = false;
+          return fetchHistory(reset);
+        }
         const hasMore = rows.length > PAGE_SIZE;
         const data = hasMore ? rows.slice(0, PAGE_SIZE) : rows;
         if (reset && !contentType) setNeedsPaging(hasMore);

@@ -1,6 +1,7 @@
 import type { MouseEvent, ReactNode } from "react";
 import type { DragControls } from "framer-motion";
 import type { ClipboardEntry } from "../../shared/types";
+import type { LinkPreview } from "./lib/clipboardLink";
 
 export interface ClipboardItemProps {
   item: ClipboardEntry;
@@ -15,7 +16,8 @@ export interface ClipboardItemProps {
   onTagInput: (val: string) => void;
   onTagAdd: () => void;
   onTagDelete: (tag: string) => void;
-  onStickyCreate?: (e: MouseEvent) => void;
+  onStickyCreate?: (link: LinkPreview | null) => void;
+  onPromote: () => void;
   onExternalMissing?: (id: number) => void;
   dragControls?: DragControls;
   id?: string;

@@ -30,6 +30,7 @@ export const useSettingsPostInit = ({
     setFollowCaret,
     setWindowShadowEnabled,
     setShowSourceAppIcon,
+    setShowTypeBadge,
     setDeleteAfterPaste,
     setMoveToTopAfterPaste,
     setHideTrayIcon,
@@ -94,6 +95,7 @@ export const useSettingsPostInit = ({
     if (settings["app.follow_caret"] !== undefined) setFollowCaret(settings["app.follow_caret"] === 'true');
     if (settings["app.window_shadow_enabled"] !== undefined) setWindowShadowEnabled(settings["app.window_shadow_enabled"] === 'true');
     if (settings["app.show_source_app_icon"] !== undefined) setShowSourceAppIcon(settings["app.show_source_app_icon"] === 'true');
+    setShowTypeBadge(settings["app.show_type_badge"] !== "false");
     if (settings["app.vibrancy_enabled"] !== undefined) setVibrancyEnabled(settings["app.vibrancy_enabled"] !== 'false');
     if (settings["app.delete_after_paste"] !== undefined) setDeleteAfterPaste(settings["app.delete_after_paste"] === 'true');
     if (settings["app.move_to_top_after_paste"] !== undefined) setMoveToTopAfterPaste(settings["app.move_to_top_after_paste"] !== 'false');

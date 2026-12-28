@@ -154,6 +154,7 @@ fn main() {
             app::commands::download_and_install_update,
 
             app::commands::toggle_clipboard_pin,
+            app::commands::promote_clipboard_entry,
             app::commands::update_tags,
             app::commands::add_manual_item,
             app::commands::update_item_content,
@@ -196,6 +197,10 @@ fn main() {
         Ok(app) => {
             info!(">>> [STARTUP] Tauri app built successfully.");
             app.run(|_app_handle, event| {
+                #[cfg(windows)]
+                if matches!(event, tauri::RunEvent::Exit) {
+                    app::commands::window_glass::shutdown();
+                }
                 // 轻量模式 = 零窗口后台记录：当最后一个窗口被销毁（轻量模式关闭面板）时，
                 // 默认会触发 ExitRequested 导致整个应用退出。这里 intercept 掉，只有用户
                 // 通过托盘/命令显式 quit（EXIT_REQUESTED=true）时才真正退出。

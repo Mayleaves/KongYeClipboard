@@ -1,0 +1,38 @@
+/* Only the app name yields space to the type and timestamp. The badge is a
+   direct child span so the existing compact header hides it with the name. */
+.item-app-info .item-app-name {
+    flex: 0 1 auto;
+}
+
+.item-type-badge {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 3px;
+    padding: 0 5px;
+    border-radius: 4px;
+    font-size: 10.5px;
+    line-height: 16px;
+    font-weight: 400;
+    white-space: nowrap;
+    color: var(--badge-light, #465d74);
+    background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.item-app-info .item-type-badge svg {
+    width: 11px;
+    height: 11px;
+    opacity: 1;
+}
+
+.dark-mode .item-type-badge {
+    color: var(--badge-dark, #c1d0e1);
+    background: color-mix(in srgb, currentColor 13%, transparent);
+}
+
+.item-type-badge[data-type="image"]     { --badge-light: #166b47; --badge-dark: #84dfad; }
+.item-type-badge[data-type="url"]       { --badge-light: #075fa3; --badge-dark: #8ccaff; }
+.item-type-badge[data-type="rich_text"] { --badge-light: #7341a0; --badge-dark: #d2adff; }
+.item-type-badge[data-type="code"]      { --badge-light: #046773; --badge-dark: #76dce9; }
+.item-type-badge[data-type="file"]      { --badge-light: #8b500c; --badge-dark: #ffc37a; }
+.item-type-badge[data-type="video"]     { --badge-light: #a3395d; --badge-dark: #ffabc9; }

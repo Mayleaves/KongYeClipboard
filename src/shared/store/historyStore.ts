@@ -15,6 +15,7 @@ interface HistoryState {
   isLoadingMore: boolean;
   hasMore: boolean;
   currentOffset: number;
+  orderRevision: number;
   typeFilter: string | null;
 
   // Actions
@@ -48,6 +49,7 @@ export const useHistoryStore = create<HistoryState>((set) => ({
   isLoadingMore: false,
   hasMore: true,
   currentOffset: 0,
+  orderRevision: 0,
   typeFilter: null,
 
   setHistory: (history) => set((state) => ({ 
